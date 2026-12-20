@@ -46,6 +46,16 @@ function parsePdfLocator(locator: string): { page: number; rects: PdfHighlightRe
   }
 }
 
+interface PdfLinkOverlayItem {
+  id: string
+  left: number
+  top: number
+  width: number
+  height: number
+  url?: string
+  dest?: string | unknown[]
+}
+
 interface PdfPageCanvasProps {
   doc: pdfjsLib.PDFDocumentProxy
   pageNum: number
@@ -57,15 +67,17 @@ interface PdfPageCanvasProps {
   pageHighlights: { id: string; color: HighlightRecord['color']; rects: PdfHighlightRect[]; note?: string }[]
   onMountRef: (pageNum: number, el: HTMLDivElement | null) => void
   onSelection: (sel: { text: string; locator: string; rect: DOMRect }) => void
+  onNavigateDest: (dest: string | unknown[]) => void
 }
 
 const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
-  ({ doc, pageNum, zoom, filter, isDarkFilter, isNear, fullWidth, pageHighlights, onMountRef, onSelection }) => {
+  ({ doc, pageNum, zoom, filter, isDarkFilter, isNear, fullWidth, pageHighlights, onMountRef, onSelection, onNavigateDest }) => {
     const wrapperRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const textLayerRef = useRef<HTMLDivElement>(null)
     const [size, setSize] = useState({ w: Math.round(620 * zoom), h: Math.round(800 * zoom) })
     const [rendered, setRendered] = useState(false)
+    const [links, setLinks] = useState<PdfLinkOverlayItem[]>([])
 
     useEffect(() => {
       onMountRef(pageNum, wrapperRef.current)
@@ -75,6 +87,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
     useEffect(() => {
       if (!isNear) {
         setRendered(false)
+        setLinks([])
         // Release GPU/RAM backing store for off-screen pages
         const canvas = canvasRef.current
         if (canvas) {
@@ -135,6 +148,37 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
             } catch {
               // ignore on scanned/image-only PDFs
             }
+          }
+
+          // Extract clickable PDF link annotations (external URLs open in Brave; internal dests scroll inside app)
+          try {
+            const anns = await page.getAnnotations({ intent: 'display' })
+            if (!cancelled && Array.isArray(anns)) {
+              const items: PdfLinkOverlayItem[] = []
+              for (const ann of anns) {
+                if (ann.subtype !== 'Link' || !Array.isArray(ann.rect)) continue
+                const rawUrl = ann.url || ann.unsafeUrl
+                if (!rawUrl && !ann.dest) continue
+                const vr = (viewport as unknown as { convertToViewportRectangle: (r: number[]) => number[] }).convertToViewportRectangle(ann.rect)
+                const left = Math.min(vr[0], vr[2])
+                const top = Math.min(vr[1], vr[3])
+                const w = Math.abs(vr[2] - vr[0])
+                const h = Math.abs(vr[3] - vr[1])
+                if (w < 2 || h < 2) continue
+                items.push({
+                  id: `${pageNum}_lnk_${items.length}`,
+                  left,
+                  top,
+                  width: w,
+                  height: h,
+                  url: typeof rawUrl === 'string' ? rawUrl : undefined,
+                  dest: ann.dest,
+                })
+              }
+              setLinks(items)
+            }
+          } catch {
+            // ignore annotation errors
           }
         })
         .catch(() => {})
@@ -235,6 +279,39 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
 
         {/* Selectable PDF.js Text Layer */}
         <div ref={textLayerRef} className="textLayer" />
+
+        {/* Clickable Link Annotations Layer (external opens in default browser / Brave, internal jumps smoothly) */}
+        {links.length > 0 && (
+          <div className="pointer-events-none absolute inset-0 z-[4]">
+            {links.map((lnk) => (
+              <a
+                key={lnk.id}
+                href={lnk.url || '#'}
+                title={lnk.url ? `Open in browser: ${lnk.url}` : 'Jump to section'}
+                className="pointer-events-auto absolute block rounded-[2px] transition hover:bg-indigo-500/18"
+                style={{
+                  left: `${lnk.left}px`,
+                  top: `${lnk.top}px`,
+                  width: `${lnk.width}px`,
+                  height: `${lnk.height}px`,
+                }}
+                onClick={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  if (lnk.url && /^(https?:|mailto:)/i.test(lnk.url)) {
+                    if (window.electronAPI?.openExternal) {
+                      window.electronAPI.openExternal(lnk.url)
+                    } else {
+                      window.open(lnk.url, '_blank', 'noopener,noreferrer')
+                    }
+                  } else if (lnk.dest) {
+                    onNavigateDest(lnk.dest)
+                  }
+                }}
+              />
+            ))}
+          </div>
+        )}
 
         {!rendered && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-medium text-neutral-400">
@@ -479,6 +556,21 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
       return () => cancelAnimationFrame(raf)
     }, [settings.autoScrollSpeed])
 
+    const handleNavigateDest = async (dest: string | unknown[]) => {
+      if (!doc) return
+      try {
+        const resolved = typeof dest === 'string' ? await doc.getDestination(dest) : dest
+        if (Array.isArray(resolved) && resolved[0]) {
+          const pageIndex = await doc.getPageIndex(resolved[0] as Parameters<typeof doc.getPageIndex>[0])
+          if (typeof pageIndex === 'number') {
+            scrollToPage(pageIndex + 1, true)
+          }
+        }
+      } catch {
+        // ignore unresolvable destination
+      }
+    }
+
     const mountRef = (p: number, el: HTMLDivElement | null) => {
       if (el) pageRefs.current.set(p, el)
       else pageRefs.current.delete(p)
@@ -558,6 +650,7 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
                 pageHighlights={highlightsByPage.get(p) || []}
                 onMountRef={mountRef}
                 onSelection={onSelection}
+                onNavigateDest={handleNavigateDest}
               />
             ))}
           </div>

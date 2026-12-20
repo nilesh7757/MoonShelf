@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   fileExists: (filePath) => ipcRenderer.invoke('fs:exists', filePath),
   saveExport: (defaultName, content) => ipcRenderer.invoke('fs:saveExport', { defaultName, content }),
   toggleFullscreen: () => ipcRenderer.invoke('window:toggleFullscreen'),
+  openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   getPathForFile: (file) => {
     try {
       return webUtils.getPathForFile(file)

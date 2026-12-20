@@ -136,6 +136,7 @@ export interface ElectronAPI {
   fileExists: (filePath: string) => Promise<boolean>
   saveExport: (defaultName: string, content: string) => Promise<boolean>
   toggleFullscreen: () => Promise<boolean>
+  openExternal: (url: string) => Promise<boolean>
   getPathForFile: (file: File) => string
 }
 

@@ -251,14 +251,22 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
         }
       })
 
-      // Handle internal chapter/TOC links smoothly
+      // Handle internal chapter/TOC links smoothly & open external links in default browser (Brave)
       doc.addEventListener('click', (e) => {
         const anchor = (e.target as HTMLElement | null)?.closest?.('a')
         const href = anchor?.getAttribute('href')
-        if (href && !href.startsWith('http://') && !href.startsWith('https://')) {
+        if (!href) return
+        if (/^(https?:|mailto:)/i.test(href)) {
           e.preventDefault()
-          onLinkClick(href)
+          if (window.electronAPI?.openExternal) {
+            window.electronAPI.openExternal(href)
+          } else {
+            window.open(href, '_blank', 'noopener,noreferrer')
+          }
+          return
         }
+        e.preventDefault()
+        onLinkClick(href)
       })
 
       // Handle text selection for highlights & notes

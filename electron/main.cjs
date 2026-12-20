@@ -1,6 +1,31 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron')
 const path = require('path')
 const fs = require('fs')
+
+function isSafeExternalUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:'
+  } catch {
+    return false
+  }
+}
+
+// Guarantee external links NEVER open inside MoonShelf — always hand off to OS default browser (Brave)
+app.on('web-contents-created', (_event, contents) => {
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isSafeExternalUrl(url)) {
+      setImmediate(() => shell.openExternal(url))
+    }
+    return { action: 'deny' }
+  })
+  contents.on('will-navigate', (event, navigationUrl) => {
+    if (isSafeExternalUrl(navigationUrl)) {
+      event.preventDefault()
+      setImmediate(() => shell.openExternal(navigationUrl))
+    }
+  })
+})
 
 // Enable smooth Wayland/Linux rendering on Pop!_OS
 app.commandLine.appendSwitch('enable-features', 'UseOzonePlatform')
@@ -124,6 +149,14 @@ ipcMain.handle('window:toggleFullscreen', () => {
   const next = !mainWindow.isFullScreen()
   mainWindow.setFullScreen(next)
   return next
+})
+
+ipcMain.handle('shell:openExternal', async (_event, url) => {
+  if (typeof url === 'string' && isSafeExternalUrl(url)) {
+    await shell.openExternal(url)
+    return true
+  }
+  return false
 })
 
 app.whenReady().then(() => {
