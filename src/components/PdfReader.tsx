@@ -159,11 +159,12 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
                 if (ann.subtype !== 'Link' || !Array.isArray(ann.rect)) continue
                 const rawUrl = ann.url || ann.unsafeUrl
                 if (!rawUrl && !ann.dest) continue
-                const vr = (viewport as unknown as { convertToViewportRectangle: (r: number[]) => number[] }).convertToViewportRectangle(ann.rect)
-                const left = Math.min(vr[0], vr[2])
-                const top = Math.min(vr[1], vr[3])
-                const w = Math.abs(vr[2] - vr[0])
-                const h = Math.abs(vr[3] - vr[1])
+                const [x1, y1] = viewport.convertToViewportPoint(ann.rect[0], ann.rect[1])
+                const [x2, y2] = viewport.convertToViewportPoint(ann.rect[2], ann.rect[3])
+                const left = Math.min(x1, x2)
+                const top = Math.min(y1, y2)
+                const w = Math.abs(x2 - x1)
+                const h = Math.abs(y2 - y1)
                 if (w < 2 || h < 2) continue
                 items.push({
                   id: `${pageNum}_lnk_${items.length}`,
@@ -282,13 +283,13 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
 
         {/* Clickable Link Annotations Layer (external opens in default browser / Brave, internal jumps smoothly) */}
         {links.length > 0 && (
-          <div className="pointer-events-none absolute inset-0 z-[4]">
+          <div className="pointer-events-none absolute inset-0 z-[5]">
             {links.map((lnk) => (
               <a
                 key={lnk.id}
                 href={lnk.url || '#'}
                 title={lnk.url ? `Open in browser: ${lnk.url}` : 'Jump to section'}
-                className="pointer-events-auto absolute block rounded-[2px] transition hover:bg-indigo-500/18"
+                className="pointer-events-auto absolute block cursor-pointer rounded-[2px] transition hover:bg-indigo-500/20"
                 style={{
                   left: `${lnk.left}px`,
                   top: `${lnk.top}px`,
