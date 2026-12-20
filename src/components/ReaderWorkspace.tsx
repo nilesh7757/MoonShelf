@@ -1,0 +1,1236 @@
+import React, { useEffect, useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  Bookmark,
+  BookmarkCheck,
+  ChevronLeft,
+  ChevronRight,
+  Columns2,
+  Copy,
+  Download,
+  Highlighter,
+  List,
+  Maximize2,
+  Minimize2,
+  Play,
+  Pause,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  Undo2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react'
+import type {
+  BookRecord,
+  BookmarkRecord,
+  HighlightRecord,
+  ReaderSettings,
+  SearchHit,
+} from '../types'
+import { db } from '../db'
+import {
+  BOOK_THEMES,
+  HIGHLIGHT_COLORS,
+  resolveBookTheme,
+} from '../themes'
+import { FoliateReader, type FoliateReaderHandle, type TocItem } from './FoliateReader'
+import { ContinuousBookReader, type ContinuousReaderHandle } from './ContinuousBookReader'
+import { PdfReader, type PdfReaderHandle } from './PdfReader'
+import { TextReader } from './TextReader'
+import { formatReadingTime } from '../lib/bookUtils'
+
+interface Props {
+  book: BookRecord
+  buffer: ArrayBuffer
+  allBooks: BookRecord[]
+  settings: ReaderSettings
+  bookmarks: BookmarkRecord[]
+  highlights: HighlightRecord[]
+  onBack: () => void
+  onUpdateSettings: (patch: Partial<ReaderSettings>) => void
+  onUpdateBookProgress: (patch: Partial<BookRecord>) => void
+  onAddBookmark: (bm: BookmarkRecord) => void
+  onDeleteBookmark: (id: string) => void
+  onAddHighlight: (hl: HighlightRecord) => void
+  onDeleteHighlight: (id: string) => void
+  onLoadBookBuffer: (book: BookRecord) => Promise<ArrayBuffer | null>
+}
+
+type SidePanel = 'none' | 'toc' | 'search' | 'annotations' | 'settings'
+
+export const ReaderWorkspace: React.FC<Props> = ({
+  book,
+  buffer,
+  allBooks,
+  settings,
+  bookmarks,
+  highlights,
+  onBack,
+  onUpdateSettings,
+  onUpdateBookProgress,
+  onAddBookmark,
+  onDeleteBookmark,
+  onAddHighlight,
+  onDeleteHighlight,
+  onLoadBookBuffer,
+}) => {
+  const foliateRef = useRef<FoliateReaderHandle>(null)
+  const continuousRef = useRef<ContinuousReaderHandle>(null)
+  const pdfRef = useRef<PdfReaderHandle>(null)
+  const [panel, setPanel] = useState<SidePanel>('none')
+  const [toc, setToc] = useState<TocItem[]>([])
+  const [progress, setProgress] = useState(book.progress)
+  const [chapter, setChapter] = useState(book.currentChapter || '')
+  const [currentLocator, setCurrentLocator] = useState(book.locator || '')
+  const [currentPage, setCurrentPage] = useState(book.currentPage || 1)
+  const [totalPages, setTotalPages] = useState(book.totalPages || 0)
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [peekTop, setPeekTop] = useState(false)
+  const [peekBottom, setPeekBottom] = useState(false)
+  const [rulerY, setRulerY] = useState(260)
+  const [selection, setSelection] = useState<{
+    text: string
+    locator: string
+    rect: DOMRect
+  } | null>(null)
+  const [noteDraft, setNoteDraft] = useState('')
+  const [showNoteInput, setShowNoteInput] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchHits, setSearchHits] = useState<SearchHit[]>([])
+  const [searching, setSearching] = useState(false)
+  const [searchedOnce, setSearchedOnce] = useState(false)
+  const [jumpStack, setJumpStack] = useState<{ label: string; locator: string; page?: number; progress: number }[]>([])
+  const [splitPickerOpen, setSplitPickerOpen] = useState(false)
+  const [splitBook, setSplitBook] = useState<BookRecord | null>(null)
+  const [splitBuffer, setSplitBuffer] = useState<ArrayBuffer | null>(null)
+  const sessionSecondsRef = useRef(0)
+
+  const bookTheme = resolveBookTheme(settings)
+  const isPdf = book.format === 'PDF'
+  const isTxt = book.format === 'TXT' || book.format === 'MD'
+  const isContinuous = !isPdf && !isTxt && settings.flow === 'scrolled'
+
+  const getActiveRef = () => (isContinuous ? continuousRef.current : foliateRef.current)
+
+  // Live reading timer + daily session heatmap logging
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      sessionSecondsRef.current += 15
+      onUpdateBookProgress({
+        readingSeconds: (book.readingSeconds || 0) + sessionSecondsRef.current,
+      })
+      const today = new Date().toISOString().slice(0, 10)
+      db.addSessionSeconds(today, 15).catch(() => {})
+    }, 15_000)
+    return () => window.clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book.id])
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        setPanel('search')
+        return
+      }
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return
+      }
+      if (e.key === 'ArrowRight' || e.key === 'j') {
+        isPdf ? pdfRef.current?.next() : getActiveRef()?.next()
+      } else if (e.key === 'ArrowLeft' || e.key === 'k') {
+        isPdf ? pdfRef.current?.prev() : getActiveRef()?.prev()
+      } else if (e.key === 't' || e.key === 'T') {
+        const idx = BOOK_THEMES.findIndex((t) => t.id === settings.bookThemeId)
+        const next = BOOK_THEMES[(idx + 1) % BOOK_THEMES.length]
+        onUpdateSettings({ bookThemeId: next.id })
+      } else if (e.key === 'b' || e.key === 'B') {
+        handleQuickBookmark()
+      } else if (e.key === 'f' || e.key === 'F') {
+        handleFullscreen()
+      } else if (e.key === 'w' || e.key === 'W') {
+        onUpdateSettings({ fullWidth: !settings.fullWidth })
+      } else if (e.key === ' ') {
+        if (isTxt || isPdf || settings.flow === 'scrolled') {
+          e.preventDefault()
+          onUpdateSettings({ autoScrollSpeed: settings.autoScrollSpeed > 0 ? 0 : 1.5 })
+        }
+      } else if ((e.altKey && e.key === 'ArrowLeft') || e.key === 'Backspace') {
+        if (jumpStack.length > 0) {
+          e.preventDefault()
+          handleJumpBack()
+        }
+      } else if (e.key === 'Escape') {
+        if (selection) setSelection(null)
+        else if (splitPickerOpen) setSplitPickerOpen(false)
+        else if (panel !== 'none') setPanel('none')
+        else if (isFullscreen) handleFullscreen()
+        else if (splitBook) {
+          setSplitBook(null)
+          setSplitBuffer(null)
+        } else {
+          onBack()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  const handleFullscreen = async () => {
+    if (window.electronAPI?.isElectron) {
+      const next = await window.electronAPI.toggleFullscreen()
+      setIsFullscreen(next)
+    } else if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen().catch(() => {})
+      setIsFullscreen(true)
+    } else {
+      await document.exitFullscreen().catch(() => {})
+      setIsFullscreen(false)
+    }
+  }
+
+  const isCurrentBookmarked = bookmarks.some((b) => b.locator && b.locator === currentLocator)
+
+  const handleQuickBookmark = () => {
+    if (isCurrentBookmarked) {
+      const existing = bookmarks.find((b) => b.locator === currentLocator)
+      if (existing) onDeleteBookmark(existing.id)
+      return
+    }
+    onAddBookmark({
+      id: `bm_${Date.now()}`,
+      bookId: book.id,
+      locator: currentLocator || (isPdf ? String(currentPage) : String(progress.toFixed(4))),
+      label: isPdf
+        ? `Page ${currentPage}`
+        : chapter || `${Math.round(progress * 100)}% through book`,
+      progress,
+      createdAt: Date.now(),
+    })
+  }
+
+  const handleCreateHighlight = (color: HighlightRecord['color']) => {
+    if (!selection) return
+    onAddHighlight({
+      id: `hl_${Date.now()}`,
+      bookId: book.id,
+      locator: selection.locator,
+      text: selection.text,
+      note: noteDraft.trim() || undefined,
+      color,
+      chapter: chapter || undefined,
+      createdAt: Date.now(),
+    })
+    try {
+      window.getSelection()?.removeAllRanges()
+    } catch {
+      // ignore
+    }
+    setSelection(null)
+    setNoteDraft('')
+    setShowNoteInput(false)
+  }
+
+  const runSearch = async () => {
+    const q = searchQuery.trim()
+    if (!q) return
+    setSearching(true)
+    setSearchedOnce(true)
+    try {
+      if (isPdf && pdfRef.current) {
+        setSearchHits(await pdfRef.current.search(q))
+      } else if (isContinuous && continuousRef.current) {
+        setSearchHits(await continuousRef.current.search(q))
+      } else {
+        setSearchHits([])
+      }
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  const pushJumpSpot = () => {
+    const label = isPdf ? `Page ${currentPage}` : chapter || `${Math.round(progress * 100)}%`
+    setJumpStack((prev) => [
+      ...prev.slice(-9),
+      { label, locator: currentLocator, page: currentPage, progress },
+    ])
+  }
+
+  const handleJumpBack = () => {
+    if (jumpStack.length === 0) return
+    const last = jumpStack[jumpStack.length - 1]
+    setJumpStack((prev) => prev.slice(0, -1))
+    if (isPdf) {
+      pdfRef.current?.goToPage(last.page || 1)
+    } else if (last.locator) {
+      getActiveRef()?.goTo(last.locator)
+    } else if (isContinuous) {
+      continuousRef.current?.goToFraction(last.progress)
+    }
+  }
+
+  const openSplitBook = async (target: BookRecord) => {
+    setSplitPickerOpen(false)
+    const buf = await onLoadBookBuffer(target)
+    if (buf) {
+      setSplitBook(target)
+      setSplitBuffer(buf)
+    }
+  }
+
+  const handleExportHighlights = async () => {
+    const lines = [
+      `# ${book.title}`,
+      `**Author:** ${book.author}`,
+      `**Progress:** ${Math.round(progress * 100)}%`,
+      '',
+      '## Highlights & Notes',
+      '',
+      ...highlights.map((h) => {
+        const parts = [`> ${h.text}`]
+        if (h.note) parts.push(`\n**Note:** ${h.note}`)
+        parts.push(`\n*${h.chapter || 'Passage'} • ${new Date(h.createdAt).toLocaleDateString()}*\n`)
+        return parts.join('\n')
+      }),
+    ]
+    const md = lines.join('\n')
+    const fileName = `${book.title.replace(/[^a-z0-9]+/gi, '_')}_highlights.md`
+    if (window.electronAPI?.isElectron) {
+      await window.electronAPI.saveExport(fileName, md)
+    } else {
+      const blob = new Blob([md], { type: 'text/markdown' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = fileName
+      a.click()
+      URL.revokeObjectURL(url)
+    }
+  }
+
+  const renderTocItems = (items: TocItem[], depth = 0) =>
+    items.map((item, i) => (
+      <div key={`${item.href}_${i}`}>
+        <button
+          onClick={() => {
+            pushJumpSpot()
+            getActiveRef()?.goTo(item.href)
+            setPanel('none')
+          }}
+          className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm transition hover:bg-[var(--bg-hover)]"
+          style={{
+            paddingLeft: `${12 + depth * 16}px`,
+            color: chapter === item.label ? 'var(--accent)' : 'var(--text-primary)',
+          }}
+        >
+          <span className="line-clamp-2">{item.label}</span>
+        </button>
+        {item.subitems?.length ? renderTocItems(item.subitems, depth + 1) : null}
+      </div>
+    ))
+
+  return (
+    <div
+      className="relative flex h-full w-full flex-col overflow-hidden"
+      style={{ background: 'var(--bg-app)', color: 'var(--text-primary)' }}
+      onMouseMove={(e) => {
+        if (settings.readingRuler) setRulerY(e.clientY)
+        setPeekTop(e.clientY <= 56)
+        setPeekBottom(e.clientY >= window.innerHeight - 48)
+      }}
+      onMouseLeave={() => {
+        setPeekTop(false)
+        setPeekBottom(false)
+      }}
+    >
+      {/* Invisible edge hover sensors so bars ALWAYS reveal over both panes and iframes */}
+      <div
+        className="fixed inset-x-0 top-0 z-40 h-5"
+        onMouseEnter={() => setPeekTop(true)}
+      />
+      <div
+        className="fixed inset-x-0 bottom-0 z-40 h-5"
+        onMouseEnter={() => setPeekBottom(true)}
+      />
+
+      {/* Top Reader Toolbar (permanently auto-hides — hover top edge to reveal) */}
+      <header
+        onMouseEnter={() => setPeekTop(true)}
+        onMouseLeave={() => { if (panel === 'none') setPeekTop(false) }}
+        className="fixed inset-x-0 top-0 z-50 flex h-13 shrink-0 items-center justify-between border-b px-3 shadow-lg backdrop-blur-xl transition-transform duration-200"
+        style={{
+          background: 'var(--bg-sidebar)',
+          borderColor: 'var(--border-subtle)',
+          transform: peekTop || panel !== 'none' ? 'translateY(0)' : 'translateY(-100%)',
+        }}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            onClick={onBack}
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition hover:bg-[var(--bg-hover)]"
+          >
+            <ArrowLeft size={16} />
+            <span className="hidden sm:inline">Shelf</span>
+          </button>
+          <div className="mx-1 h-5 w-px" style={{ background: 'var(--border-subtle)' }} />
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold">{book.title}</div>
+            <div className="truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {isPdf
+                ? `Page ${currentPage} of ${totalPages || '?'}`
+                : chapter || book.author}
+              {' · '}
+              {Math.round(progress * 100)}%
+              {' · '}
+              {formatReadingTime((book.readingSeconds || 0) + sessionSecondsRef.current)}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1">
+          {!isPdf && !isTxt && (
+            <div
+              className="mr-1 hidden items-center rounded-lg p-0.5 text-[11px] font-medium sm:flex"
+              style={{ background: 'var(--bg-elevated)' }}
+            >
+              <button
+                onClick={() => onUpdateSettings({ flow: 'scrolled' })}
+                className="cursor-pointer rounded-md px-2.5 py-1 transition"
+                style={{
+                  background: settings.flow === 'scrolled' ? 'var(--accent)' : 'transparent',
+                  color: settings.flow === 'scrolled' ? '#fff' : 'var(--text-secondary)',
+                }}
+                title="Continuous Whole-Book Scroll"
+              >
+                Scroll
+              </button>
+              <button
+                onClick={() => onUpdateSettings({ flow: 'paginated' })}
+                className="cursor-pointer rounded-md px-2.5 py-1 transition"
+                style={{
+                  background: settings.flow === 'paginated' ? 'var(--accent)' : 'transparent',
+                  color: settings.flow === 'paginated' ? '#fff' : 'var(--text-secondary)',
+                }}
+                title="Paginated Book Mode"
+              >
+                Page
+              </button>
+            </div>
+          )}
+
+          {isPdf && (
+            <div className="mr-1 hidden items-center gap-0.5 rounded-lg p-0.5 md:flex" style={{ background: 'var(--bg-elevated)' }}>
+              <button
+                onClick={() => onUpdateSettings({ fullWidth: false, pdfZoom: Math.max(0.6, +(settings.pdfZoom - 0.15).toFixed(2)) })}
+                className="cursor-pointer rounded p-1.5 hover:bg-[var(--bg-hover)]"
+                title="Zoom Out"
+              >
+                <ZoomOut size={15} />
+              </button>
+              <button
+                onClick={() => onUpdateSettings({ fullWidth: !settings.fullWidth })}
+                className="cursor-pointer rounded px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                style={{ color: settings.fullWidth ? 'var(--accent)' : undefined }}
+                title="Toggle Fit Width (W)"
+              >
+                {settings.fullWidth ? 'Fit' : `${Math.round(settings.pdfZoom * 100)}%`}
+              </button>
+              <button
+                onClick={() => onUpdateSettings({ fullWidth: false, pdfZoom: Math.min(5.0, +(settings.pdfZoom + 0.2).toFixed(2)) })}
+                className="cursor-pointer rounded p-1.5 hover:bg-[var(--bg-hover)]"
+                title="Zoom In"
+              >
+                <ZoomIn size={15} />
+              </button>
+            </div>
+          )}
+
+          <button
+            onClick={() => setPanel(panel === 'search' ? 'none' : 'search')}
+            className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
+              panel === 'search' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''
+            }`}
+            title="Search in Book (Ctrl+F)"
+          >
+            <Search size={17} />
+          </button>
+
+          <button
+            onClick={() =>
+              onUpdateSettings({
+                autoScrollSpeed: settings.autoScrollSpeed > 0 ? 0 : 1.5,
+              })
+            }
+            className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
+              settings.autoScrollSpeed > 0 ? 'text-[var(--accent)]' : ''
+            }`}
+            title="Auto-Scroll (Space)"
+          >
+            {settings.autoScrollSpeed > 0 ? <Pause size={17} /> : <Play size={17} />}
+          </button>
+
+          {!isPdf && !isTxt && (
+            <button
+              onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}
+              className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
+                panel === 'toc' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''
+              }`}
+              title="Table of Contents"
+            >
+              <List size={17} />
+            </button>
+          )}
+
+          <button
+            onClick={() => setPanel(panel === 'annotations' ? 'none' : 'annotations')}
+            className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
+              panel === 'annotations' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''
+            }`}
+            title="Bookmarks & Highlights"
+          >
+            <Highlighter size={17} />
+          </button>
+
+          <button
+            onClick={handleQuickBookmark}
+            className="cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)]"
+            style={{ color: isCurrentBookmarked ? 'var(--accent)' : undefined }}
+            title="Bookmark this spot (B)"
+          >
+            {isCurrentBookmarked ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}
+          </button>
+
+          <button
+            onClick={() => setPanel(panel === 'settings' ? 'none' : 'settings')}
+            className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
+              panel === 'settings' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''
+            }`}
+            title="Book Theme & Reading Controls (T to cycle theme)"
+          >
+            <SlidersHorizontal size={17} />
+          </button>
+
+          <button
+            onClick={() => {
+              if (splitBook) {
+                setSplitBook(null)
+                setSplitBuffer(null)
+              } else {
+                setSplitPickerOpen(true)
+              }
+            }}
+            className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
+              splitBook ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''
+            }`}
+            title={splitBook ? 'Close Split-Screen Pane' : 'Split-Screen Parallel Read'}
+          >
+            <Columns2 size={17} />
+          </button>
+
+          <button
+            onClick={handleFullscreen}
+            className="cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)]"
+            title="Fullscreen (F)"
+          >
+            {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Reader Stage */}
+      <div className="relative flex flex-1 overflow-hidden">
+        <div className="relative flex-1 overflow-hidden">
+          {isPdf ? (
+            <PdfReader
+              ref={pdfRef}
+              book={book}
+              buffer={buffer}
+              settings={settings}
+              highlights={highlights}
+              onSelection={(sel) => {
+                setSelection(sel)
+                setShowNoteInput(false)
+              }}
+              onRelocate={(p) => {
+                setCurrentLocator(p.locator)
+                setProgress(p.progress)
+                setCurrentPage(p.currentPage)
+                setTotalPages(p.totalPages)
+                onUpdateBookProgress({
+                  locator: p.locator,
+                  progress: p.progress,
+                  currentPage: p.currentPage,
+                  totalPages: p.totalPages,
+                  status: p.progress >= 0.99 ? 'finished' : 'reading',
+                })
+              }}
+            />
+          ) : isTxt ? (
+            <TextReader
+              book={book}
+              buffer={buffer}
+              settings={settings}
+              onRelocate={(p) => {
+                setCurrentLocator(p.locator)
+                setProgress(p.progress)
+                onUpdateBookProgress({
+                  locator: p.locator,
+                  progress: p.progress,
+                  status: p.progress >= 0.99 ? 'finished' : 'reading',
+                })
+              }}
+            />
+          ) : isContinuous ? (
+            <ContinuousBookReader
+              ref={continuousRef}
+              book={book}
+              buffer={buffer}
+              settings={settings}
+              onTocLoaded={setToc}
+              onSelection={(sel) => {
+                setSelection(sel)
+                setShowNoteInput(false)
+              }}
+              onRelocate={(p) => {
+                if (p.locator) setCurrentLocator(p.locator)
+                setProgress(p.progress)
+                if (p.chapter) setChapter(p.chapter)
+                onUpdateBookProgress({
+                  locator: p.locator,
+                  progress: p.progress,
+                  currentChapter: p.chapter,
+                  status: p.progress >= 0.98 ? 'finished' : 'reading',
+                })
+              }}
+            />
+          ) : (
+            <FoliateReader
+              ref={foliateRef}
+              book={book}
+              buffer={buffer}
+              settings={settings}
+              highlights={highlights}
+              onTocLoaded={setToc}
+              onSelection={(sel) => {
+                setSelection(sel)
+                setShowNoteInput(false)
+              }}
+              onRelocate={(p) => {
+                if (p.locator) setCurrentLocator(p.locator)
+                setProgress(p.progress)
+                if (p.chapter) setChapter(p.chapter)
+                onUpdateBookProgress({
+                  locator: p.locator,
+                  progress: p.progress,
+                  currentChapter: p.chapter,
+                  status: p.progress >= 0.98 ? 'finished' : 'reading',
+                })
+              }}
+            />
+          )}
+
+          {/* Side Tap Zones for paginated mode */}
+          {!isTxt && (isPdf || settings.flow === 'paginated') && (
+            <>
+              <button
+                onClick={() => (isPdf ? pdfRef.current?.prev() : foliateRef.current?.prev())}
+                aria-label="Previous Page"
+                className="group absolute inset-y-0 left-0 flex w-14 cursor-pointer items-center justify-start pl-2 opacity-0 transition hover:opacity-100"
+              >
+                <span className="rounded-full bg-black/45 p-2 text-white backdrop-blur-sm">
+                  <ChevronLeft size={20} />
+                </span>
+              </button>
+              <button
+                onClick={() => (isPdf ? pdfRef.current?.next() : foliateRef.current?.next())}
+                aria-label="Next Page"
+                className="group absolute inset-y-0 right-0 flex w-14 cursor-pointer items-center justify-end pr-2 opacity-0 transition hover:opacity-100"
+              >
+                <span className="rounded-full bg-black/45 p-2 text-white backdrop-blur-sm">
+                  <ChevronRight size={20} />
+                </span>
+              </button>
+            </>
+          )}
+
+          {/* Reading Ruler Focus Line */}
+          {settings.readingRuler && (
+            <div
+              className="pointer-events-none absolute inset-x-0 z-10 h-14 border-y border-indigo-400/50 bg-indigo-400/10"
+              style={{ top: Math.max(0, rulerY - 82) }}
+            />
+          )}
+
+          {/* Blue-light warmth filter overlay */}
+          {settings.warmth > 0 && (
+            <div
+              className="pointer-events-none absolute inset-0 z-10"
+              style={{
+                background: `rgba(255, 160, 48, ${settings.warmth})`,
+                mixBlendMode: 'multiply',
+              }}
+            />
+          )}
+
+          {/* Extra dim night overlay */}
+          {settings.dimOverlay > 0 && (
+            <div
+              className="pointer-events-none absolute inset-0 z-10"
+              style={{ background: `rgba(0, 0, 0, ${settings.dimOverlay})` }}
+            />
+          )}
+
+          {/* Floating Highlight Popup on Selection */}
+          {selection && (
+            <div
+              className="fixed bottom-14 left-1/2 z-40 flex -translate-x-1/2 flex-col gap-2 rounded-2xl border p-3 shadow-2xl backdrop-blur-xl"
+              style={{
+                background: 'var(--bg-elevated)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="max-w-xs truncate text-xs italic" style={{ color: 'var(--text-secondary)' }}>
+                “{selection.text}”
+              </div>
+              <div className="flex items-center gap-2">
+                {(Object.keys(HIGHLIGHT_COLORS) as HighlightRecord['color'][]).map((c) => (
+                  <button
+                    key={c}
+                    onClick={() => handleCreateHighlight(c)}
+                    className="h-6 w-6 cursor-pointer rounded-full border border-white/30 transition hover:scale-110"
+                    style={{ background: HIGHLIGHT_COLORS[c].dot }}
+                    title={`Highlight ${HIGHLIGHT_COLORS[c].label}`}
+                  />
+                ))}
+                <button
+                  onClick={() => {
+                    navigator.clipboard?.writeText(selection.text).catch(() => {})
+                  }}
+                  className="cursor-pointer rounded-lg p-1.5 hover:bg-[var(--bg-hover)]"
+                  title="Copy Text"
+                >
+                  <Copy size={13} />
+                </button>
+                <button
+                  onClick={() => setShowNoteInput(!showNoteInput)}
+                  className="ml-0.5 cursor-pointer rounded-lg px-2 py-1 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                >
+                  + Note
+                </button>
+                <button
+                  onClick={() => setSelection(null)}
+                  className="cursor-pointer rounded-lg p-1 hover:bg-[var(--bg-hover)]"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              {showNoteInput && (
+                <input
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  placeholder="Write a note, then click a color…"
+                  className="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none"
+                  style={{
+                    background: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                />
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Feature #5: Parallel Split-Screen Second Pane */}
+        {splitBook && splitBuffer && (
+          <div
+            className="relative flex h-full w-1/2 shrink-0 flex-col border-l"
+            style={{ borderColor: 'var(--border-subtle)', background: bookTheme.bg }}
+          >
+            <div
+              className="flex h-10 shrink-0 items-center justify-between border-b px-3 text-xs"
+              style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-subtle)' }}
+            >
+              <span className="truncate font-semibold">{splitBook.title}</span>
+              <button
+                onClick={() => {
+                  setSplitBook(null)
+                  setSplitBuffer(null)
+                }}
+                className="cursor-pointer rounded p-1 hover:bg-[var(--bg-hover)]"
+                title="Close Split View"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="relative flex-1 overflow-hidden">
+              {splitBook.format === 'PDF' ? (
+                <PdfReader
+                  book={splitBook}
+                  buffer={splitBuffer}
+                  settings={{ ...settings, fullWidth: true }}
+                  highlights={[]}
+                  onRelocate={() => {}}
+                  onSelection={() => {}}
+                />
+              ) : splitBook.format === 'TXT' || splitBook.format === 'MD' ? (
+                <TextReader
+                  book={splitBook}
+                  buffer={splitBuffer}
+                  settings={settings}
+                  onRelocate={() => {}}
+                />
+              ) : (
+                <ContinuousBookReader
+                  book={splitBook}
+                  buffer={splitBuffer}
+                  settings={settings}
+                  onRelocate={() => {}}
+                  onTocLoaded={() => {}}
+                  onSelection={() => {}}
+                />
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Feature #7: Back to Previous Spot Jump History Pill */}
+        {jumpStack.length > 0 && (
+          <button
+            onClick={handleJumpBack}
+            className="fixed bottom-12 left-5 z-40 flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-3.5 py-2 text-xs font-medium text-white shadow-2xl backdrop-blur-lg transition hover:bg-black/90"
+            title="Return to your previous reading position"
+          >
+            <Undo2 size={14} />
+            Back to {jumpStack[jumpStack.length - 1].label}
+          </button>
+        )}
+
+        {/* Split-Screen Book Picker Modal */}
+        {splitPickerOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+            onClick={() => setSplitPickerOpen(false)}
+          >
+            <div
+              className="flex max-h-[70vh] w-full max-w-md flex-col rounded-2xl border p-5 shadow-2xl"
+              style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-subtle)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="text-sm font-bold">Open Side-by-Side (Split Screen)</h3>
+                <button
+                  onClick={() => setSplitPickerOpen(false)}
+                  className="cursor-pointer rounded-lg p-1 hover:bg-[var(--bg-hover)]"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <div className="flex-1 space-y-1.5 overflow-y-auto">
+                {allBooks.map((b) => (
+                  <button
+                    key={b.id}
+                    onClick={() => openSplitBook(b)}
+                    className="flex w-full cursor-pointer items-center justify-between rounded-xl border px-3 py-2.5 text-left text-xs transition hover:border-[var(--accent)]"
+                    style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                  >
+                    <div className="min-w-0 flex-1 pr-3">
+                      <div className="truncate font-semibold">{b.title}</div>
+                      <div className="truncate opacity-65">{b.author}</div>
+                    </div>
+                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium" style={{ background: 'var(--bg-elevated)' }}>
+                      {b.format}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Slide-Over Side Panel */}
+        {panel !== 'none' && (
+          <aside
+            className="z-30 flex h-full w-80 shrink-0 flex-col border-l shadow-2xl"
+            style={{
+              background: 'var(--bg-sidebar)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div
+              className="flex items-center justify-between border-b px-4 py-3"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <h3 className="text-sm font-semibold">
+                {panel === 'toc'
+                  ? 'Table of Contents'
+                  : panel === 'search'
+                    ? 'Search in Book'
+                    : panel === 'annotations'
+                      ? 'Bookmarks & Highlights'
+                      : 'Reading & Book Theme'}
+              </h3>
+              <button
+                onClick={() => setPanel('none')}
+                className="cursor-pointer rounded-lg p-1 hover:bg-[var(--bg-hover)]"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4">
+              {panel === 'search' && (
+                <div className="space-y-3 text-xs">
+                  <div className="flex gap-1.5">
+                    <input
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && runSearch()}
+                      placeholder="Find word or phrase…"
+                      autoFocus
+                      className="min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                    />
+                    <button
+                      onClick={runSearch}
+                      disabled={searching}
+                      className="cursor-pointer rounded-lg px-3 py-2 font-semibold text-white disabled:opacity-50"
+                      style={{ background: 'var(--accent)' }}
+                    >
+                      {searching ? '…' : 'Go'}
+                    </button>
+                  </div>
+                  {searching && (
+                    <p style={{ color: 'var(--text-muted)' }}>Searching entire book…</p>
+                  )}
+                  {!searching && searchedOnce && searchHits.length === 0 && (
+                    <p style={{ color: 'var(--text-muted)' }}>
+                      No matches found for “{searchQuery}”.
+                    </p>
+                  )}
+                  <div className="space-y-2">
+                    {searchHits.map((hit) => (
+                      <button
+                        key={hit.id}
+                        onClick={() => {
+                          pushJumpSpot()
+                          if (isPdf) pdfRef.current?.goToPage(Number(hit.target))
+                          else getActiveRef()?.goTo(hit.target)
+                        }}
+                        className="block w-full cursor-pointer rounded-lg border p-2.5 text-left transition hover:border-[var(--accent)]"
+                        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                      >
+                        <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--accent)' }}>
+                          {hit.label}
+                        </div>
+                        <p className="line-clamp-3 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                          {hit.snippet}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {panel === 'toc' && (
+                <div className="space-y-0.5">
+                  {toc.length === 0 ? (
+                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      No table of contents found for this book.
+                    </p>
+                  ) : (
+                    renderTocItems(toc)
+                  )}
+                </div>
+              )}
+
+              {panel === 'annotations' && (
+                <div className="space-y-5">
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                        Bookmarks ({bookmarks.length})
+                      </span>
+                    </div>
+                    {bookmarks.length === 0 ? (
+                      <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                        Press B or click the bookmark icon to save your spot.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {bookmarks.map((bm) => (
+                          <div
+                            key={bm.id}
+                            className="flex items-center justify-between gap-2 rounded-lg p-2.5 text-xs"
+                            style={{ background: 'var(--bg-surface)' }}
+                          >
+                            <button
+                              onClick={() => {
+                                pushJumpSpot()
+                                if (isPdf) pdfRef.current?.goToPage(Number(bm.locator) || 1)
+                                else getActiveRef()?.goTo(bm.locator)
+                              }}
+                              className="min-w-0 flex-1 cursor-pointer text-left hover:text-[var(--accent)]"
+                            >
+                              <div className="truncate font-medium">{bm.label}</div>
+                              <div style={{ color: 'var(--text-muted)' }}>
+                                {Math.round(bm.progress * 100)}%
+                              </div>
+                            </button>
+                            <button
+                              onClick={() => onDeleteBookmark(bm.id)}
+                              className="cursor-pointer rounded p-1 opacity-60 hover:text-red-400 hover:opacity-100"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                        Highlights ({highlights.length})
+                      </span>
+                      {highlights.length > 0 && (
+                        <button
+                          onClick={handleExportHighlights}
+                          className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                          style={{ color: 'var(--accent)' }}
+                        >
+                          <Download size={12} /> Export MD
+                        </button>
+                      )}
+                    </div>
+                    {highlights.length === 0 ? (
+                      <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                        Select text in PDF, EPUB, or MOBI books to highlight & add notes.
+                      </p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {highlights.map((hl) => (
+                          <div
+                            key={hl.id}
+                            className="rounded-lg border-l-3 p-2.5 text-xs"
+                            style={{
+                              background: 'var(--bg-surface)',
+                              borderLeftColor: HIGHLIGHT_COLORS[hl.color].dot,
+                            }}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                onClick={() => {
+                                  pushJumpSpot()
+                                  if (isPdf && hl.locator.startsWith('pdf:')) {
+                                    const p = parseInt(hl.locator.split(':')[1] || '1', 10)
+                                    if (!Number.isNaN(p)) pdfRef.current?.goToPage(p)
+                                  } else if (hl.locator) {
+                                    getActiveRef()?.goTo(hl.locator)
+                                  }
+                                }}
+                                className="cursor-pointer text-left leading-relaxed hover:text-[var(--accent)]"
+                              >
+                                “{hl.text}”
+                              </button>
+                              <button
+                                onClick={() => onDeleteHighlight(hl.id)}
+                                className="shrink-0 cursor-pointer opacity-50 hover:text-red-400 hover:opacity-100"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                            {hl.note && (
+                              <p className="mt-1.5 italic" style={{ color: 'var(--text-secondary)' }}>
+                                Note: {hl.note}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {panel === 'settings' && (
+                <div className="space-y-5 text-xs">
+                  {/* Book Themes */}
+                  <section>
+                    <label className="mb-2 block font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                      Book Theme
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {BOOK_THEMES.map((t) => {
+                        const active = settings.bookThemeId === t.id
+                        return (
+                          <button
+                            key={t.id}
+                            onClick={() => onUpdateSettings({ bookThemeId: t.id })}
+                            className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition ${
+                              active ? 'ring-2 ring-[var(--accent)]' : ''
+                            }`}
+                            style={{
+                              background: t.bg,
+                              color: t.fg,
+                              borderColor: active ? 'var(--accent)' : 'rgba(128,128,128,0.28)',
+                            }}
+                          >
+                            <span className="font-serif text-sm font-bold">Aa</span>
+                            <span className="truncate text-[11px] font-medium">{t.name}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <button
+                        onClick={() => onUpdateSettings({ bookThemeId: 'custom' })}
+                        className="flex-1 cursor-pointer rounded-lg border px-2 py-1.5 text-center font-medium"
+                        style={{
+                          background: settings.bookThemeId === 'custom' ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                          borderColor: settings.bookThemeId === 'custom' ? 'var(--accent)' : 'var(--border-subtle)',
+                        }}
+                      >
+                        Custom Colors
+                      </button>
+                      <input
+                        type="color"
+                        value={settings.customBg}
+                        onChange={(e) => onUpdateSettings({ customBg: e.target.value, bookThemeId: 'custom' })}
+                        title="Custom Background"
+                        className="h-7 w-7 cursor-pointer rounded border-0 bg-transparent"
+                      />
+                      <input
+                        type="color"
+                        value={settings.customFg}
+                        onChange={(e) => onUpdateSettings({ customFg: e.target.value, bookThemeId: 'custom' })}
+                        title="Custom Text"
+                        className="h-7 w-7 cursor-pointer rounded border-0 bg-transparent"
+                      />
+                    </div>
+                  </section>
+
+                  {/* Eye Comfort & Focus */}
+                  <section className="space-y-3">
+                    <label className="block font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                      Eye Comfort & Focus
+                    </label>
+                    <div>
+                      <div className="mb-1 flex justify-between">
+                        <span>Night Dimmer</span>
+                        <span>{Math.round(settings.dimOverlay * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={0.7}
+                        step={0.05}
+                        value={settings.dimOverlay}
+                        onChange={(e) => onUpdateSettings({ dimOverlay: Number(e.target.value) })}
+                        className="w-full accent-[var(--accent)]"
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between">
+                        <span>Blue-Light Warmth</span>
+                        <span>{Math.round(settings.warmth * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={0.6}
+                        step={0.05}
+                        value={settings.warmth}
+                        onChange={(e) => onUpdateSettings({ warmth: Number(e.target.value) })}
+                        className="w-full accent-[var(--accent)]"
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between">
+                        <span>Auto-Scroll Speed</span>
+                        <span>{settings.autoScrollSpeed === 0 ? 'Off' : `${settings.autoScrollSpeed.toFixed(1)}x`}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={5}
+                        step={0.5}
+                        value={settings.autoScrollSpeed}
+                        onChange={(e) => onUpdateSettings({ autoScrollSpeed: Number(e.target.value) })}
+                        className="w-full accent-[var(--accent)]"
+                      />
+                    </div>
+                    <label className="flex cursor-pointer items-center justify-between rounded-lg p-2" style={{ background: 'var(--bg-surface)' }}>
+                      <span>Fill Window Width (W)</span>
+                      <input
+                        type="checkbox"
+                        checked={settings.fullWidth}
+                        onChange={(e) => onUpdateSettings({ fullWidth: e.target.checked })}
+                        className="accent-[var(--accent)]"
+                      />
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-between rounded-lg p-2" style={{ background: 'var(--bg-surface)' }}>
+                      <span>Reading Ruler</span>
+                      <input
+                        type="checkbox"
+                        checked={settings.readingRuler}
+                        onChange={(e) => onUpdateSettings({ readingRuler: e.target.checked })}
+                        className="accent-[var(--accent)]"
+                      />
+                    </label>
+                  </section>
+
+                  <div className="rounded-lg p-2.5 text-[11px]" style={{ background: 'var(--bg-surface)', color: 'var(--text-muted)' }}>
+                    <strong>Shortcuts:</strong> Esc back / close · Alt+← undo jump · Hover top/bottom edge for bars · ←/→ or J/K scroll · W fill width · F fullscreen · T cycle theme · B bookmark · Space auto-scroll
+                  </div>
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* Interactive Scrubbable Bottom Progress Bar (permanently auto-hides — hover bottom edge to reveal) */}
+      <footer
+        onMouseEnter={() => setPeekBottom(true)}
+        onMouseLeave={() => { if (panel === 'none') setPeekBottom(false) }}
+        className="fixed inset-x-0 bottom-0 z-50 flex h-9 shrink-0 items-center justify-between gap-4 border-t px-4 text-[11px] shadow-lg backdrop-blur-xl transition-transform duration-200"
+        style={{
+          background: bookTheme.bg,
+          color: bookTheme.fg,
+          borderColor: bookTheme.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
+          transform: peekBottom || panel !== 'none' ? 'translateY(0)' : 'translateY(100%)',
+        }}
+      >
+        <span className="max-w-[200px] truncate font-medium opacity-75">
+          {chapter || (isPdf ? `Page ${currentPage}/${totalPages}` : book.format)}
+        </span>
+        <div className="flex max-w-xl flex-1 items-center gap-3">
+          <input
+            type="range"
+            min={0}
+            max={1000}
+            value={Math.round(progress * 1000)}
+            onChange={(e) => {
+              const frac = Number(e.target.value) / 1000
+              setProgress(frac)
+              if (isPdf) pdfRef.current?.goToFraction(frac)
+              else if (isContinuous) continuousRef.current?.goToFraction(frac)
+            }}
+            aria-label="Whole-book progress scrubber"
+            className="h-1 flex-1 cursor-pointer appearance-none rounded-full bg-current/15 accent-[var(--accent)]"
+          />
+        </div>
+        <span className="shrink-0 font-semibold tabular-nums opacity-85">
+          {Math.round(progress * 100)}%
+        </span>
+      </footer>
+    </div>
+  )
+}

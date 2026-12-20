@@ -1,0 +1,148 @@
+@import "tailwindcss";
+
+:root,
+[data-app-theme="pop-dark"] {
+  --bg-app: #11131a;
+  --bg-sidebar: #161923;
+  --bg-surface: #1c202c;
+  --bg-elevated: #242938;
+  --bg-hover: #292f42;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --text-primary: #f1f3f8;
+  --text-secondary: #9aa3b8;
+  --text-muted: #6c758c;
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --accent-soft: rgba(99, 102, 241, 0.16);
+}
+
+[data-app-theme="midnight-oled"] {
+  --bg-app: #000000;
+  --bg-sidebar: #070709;
+  --bg-surface: #0e0f13;
+  --bg-elevated: #16181f;
+  --bg-hover: #1e212b;
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --text-primary: #f5f7fa;
+  --text-secondary: #9ca3af;
+  --text-muted: #636976;
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: rgba(96, 165, 250, 0.16);
+}
+
+[data-app-theme="forest-slate"] {
+  --bg-app: #0f1614;
+  --bg-sidebar: #141d1b;
+  --bg-surface: #1a2623;
+  --bg-elevated: #22312d;
+  --bg-hover: #293b36;
+  --border-subtle: rgba(210, 245, 232, 0.09);
+  --text-primary: #ebf5f0;
+  --text-secondary: #98b5aa;
+  --text-muted: #68857a;
+  --accent: #34d399;
+  --accent-hover: #6ee7b7;
+  --accent-soft: rgba(52, 211, 153, 0.16);
+}
+
+[data-app-theme="pop-light"] {
+  --bg-app: #f4f6fa;
+  --bg-sidebar: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-elevated: #eef1f7;
+  --bg-hover: #e5eaf3;
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --text-primary: #141824;
+  --text-secondary: #4e5970;
+  --text-muted: #7b8499;
+  --accent: #4f46e5;
+  --accent-hover: #6366f1;
+  --accent-soft: rgba(79, 70, 229, 0.1);
+}
+
+[data-app-theme="warm-paper"] {
+  --bg-app: #f3ede2;
+  --bg-sidebar: #ece4d6;
+  --bg-surface: #faf6ee;
+  --bg-elevated: #e8dfd0;
+  --bg-hover: #dfd4c1;
+  --border-subtle: rgba(71, 52, 28, 0.12);
+  --text-primary: #2b2116;
+  --text-secondary: #66543f;
+  --text-muted: #8b7760;
+  --accent: #b45309;
+  --accent-hover: #d97706;
+  --accent-soft: rgba(180, 83, 9, 0.12);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: "Inter", "Ubuntu", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.4);
+}
+
+.book-card-shadow {
+  box-shadow: 0 10px 26px -10px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.shelf-plank {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(0, 0, 0, 0.22) 100%);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+foliate-view {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+foliate-view::part(filter) {
+  transition: filter 180ms ease;
+}
+
+/* Ensure PDF.js text layer stays crisp & selectable above canvas and highlights */
+.moonshelf-pdf-page .textLayer {
+  z-index: 3 !important;
+  opacity: 1 !important;
+}
+
+.moonshelf-pdf-page .textLayer ::selection {
+  background: rgba(99, 102, 241, 0.36);
+  color: transparent;
+}
+
+.moonshelf-pdf-page .textLayer span {
+  cursor: text;
+}
+

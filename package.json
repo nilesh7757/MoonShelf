@@ -1,0 +1,40 @@
+{
+  "name": "moonshelf",
+  "version": "2.6.0",
+  "description": "Local Moon+ Reader style e-book reader for Pop!_OS",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "electron": "electron .",
+    "start": "vite build && electron .",
+    "dist": "vite build && electron-builder --linux deb AppImage",
+    "dist:deb": "vite build && electron-builder --linux deb --publish never"
+  },
+  "keywords": [],
+  "author": "Nilesh <nilesh@local>",
+  "license": "ISC",
+  "type": "module",
+  "productName": "MoonShelf",
+  "dependencies": {
+    "lucide-react": "^1.94.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  },
+  "homepage": "https://local.moonshelf",
+  "desktopName": "moonshelf.desktop"
+}

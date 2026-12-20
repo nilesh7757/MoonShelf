@@ -1,0 +1,705 @@
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react'
+import type { BookRecord, ReaderSettings, SearchHit } from '../types'
+import { resolveBookTheme } from '../themes'
+import type { TocItem } from './FoliateReader'
+
+export interface ContinuousReaderHandle {
+  prev: () => void
+  next: () => void
+  goTo: (target: string | number) => void
+  goToFraction: (fraction: number) => void
+  getCurrentLocator: () => string | undefined
+  search: (query: string) => Promise<SearchHit[]>
+}
+
+interface Props {
+  book: BookRecord
+  buffer: ArrayBuffer
+  settings: ReaderSettings
+  onRelocate: (payload: { locator?: string; progress: number; chapter?: string }) => void
+  onTocLoaded: (toc: TocItem[]) => void
+  onSelection: (sel: { text: string; locator: string; rect: DOMRect }) => void
+}
+
+interface FoliateSection {
+  id?: string | number
+  linear?: string
+  size?: number
+  load: () => Promise<string>
+  unload?: () => void
+  createDocument?: () => Promise<Document>
+}
+
+interface FoliateBook {
+  sections: FoliateSection[]
+  toc?: TocItem[]
+  resolveHref?: (href: string) => Promise<{ index: number; anchor?: (doc: Document) => Element | Range | null }> | { index: number; anchor?: (doc: Document) => Element | Range | null }
+  destroy?: () => void
+}
+
+interface ChapterBlockProps {
+  section: FoliateSection
+  index: number
+  isNear: boolean
+  isFirst: boolean
+  settings: ReaderSettings
+  themeBg: string
+  themeFg: string
+  themeAccent: string
+  themeIsDark: boolean
+  onMountRef: (index: number, el: HTMLDivElement | null) => void
+  onSelection: (sel: { text: string; locator: string; rect: DOMRect }) => void
+  onLinkClick: (href: string) => void
+  onHeightChange: () => void
+}
+
+const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
+  ({
+    section,
+    index,
+    isNear,
+    isFirst,
+    settings,
+    themeBg,
+    themeFg,
+    themeAccent,
+    themeIsDark,
+    onMountRef,
+    onSelection,
+    onLinkClick,
+    onHeightChange,
+  }) => {
+    const wrapperRef = useRef<HTMLDivElement>(null)
+    const iframeRef = useRef<HTMLIFrameElement>(null)
+    const [url, setUrl] = useState<string | null>(null)
+    const [height, setHeight] = useState<number>(Math.max(420, Math.min(1800, Math.round((section.size || 6000) / 10))))
+    const [loaded, setLoaded] = useState(false)
+    const settingsRef = useRef(settings)
+    settingsRef.current = settings
+
+    useEffect(() => {
+      onMountRef(index, wrapperRef.current)
+      return () => onMountRef(index, null)
+    }, [index, onMountRef])
+
+    // Lazy load section URL when close to viewport
+    useEffect(() => {
+      if (!isNear) return
+      let active = true
+      if (!url) {
+        Promise.resolve(section.load())
+          .then((res) => {
+            if (active && res) setUrl(res)
+          })
+          .catch(() => {})
+      }
+      return () => {
+        active = false
+      }
+    }, [isNear, section, url])
+
+    const applyThemeToDoc = (doc: Document) => {
+      let style = doc.getElementById('moonshelf-injected-style') as HTMLStyleElement | null
+      if (!style) {
+        style = doc.createElement('style')
+        style.id = 'moonshelf-injected-style'
+        doc.head?.appendChild(style)
+      }
+      const s = settingsRef.current
+      style.textContent = `
+        html {
+          color-scheme: ${themeIsDark ? 'dark' : 'light'} !important;
+          background: ${themeBg} !important;
+        }
+        html, body {
+          background: ${themeBg} !important;
+          color: ${themeFg} !important;
+          font-family: ${s.fontFamily} !important;
+          font-size: ${s.fontSize}px !important;
+          line-height: ${s.lineHeight} !important;
+          letter-spacing: ${s.letterSpacing}em !important;
+          text-align: ${s.textAlign} !important;
+          margin: 0 !important;
+          padding: 0 0 18px 0 !important;
+          overflow: hidden !important;
+          word-wrap: break-word !important;
+          -webkit-font-smoothing: antialiased;
+        }
+        p, li, div, span, blockquote, td, th, dd, dt {
+          color: ${themeFg} !important;
+          font-family: inherit !important;
+          line-height: inherit !important;
+        }
+        h1, h2, h3, h4, h5, h6 {
+          color: ${themeFg} !important;
+          font-family: inherit !important;
+          line-height: 1.3 !important;
+          margin-top: 1.4em !important;
+          margin-bottom: 0.6em !important;
+          letter-spacing: -0.015em;
+        }
+        p {
+          margin-top: 0 !important;
+          margin-bottom: 0.95em !important;
+        }
+        blockquote {
+          border-left: 3px solid ${themeAccent} !important;
+          padding-left: 16px !important;
+          margin-left: 0 !important;
+          opacity: 0.9;
+        }
+        a {
+          color: ${themeAccent} !important;
+          text-decoration: none;
+        }
+        a:hover {
+          text-decoration: underline;
+        }
+        img, svg, figure {
+          max-width: 100% !important;
+          height: auto !important;
+          border-radius: 6px;
+        }
+        pre, code {
+          font-family: "JetBrains Mono", "Fira Code", monospace !important;
+          font-size: 0.88em !important;
+          background: ${themeIsDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.045)'} !important;
+          border-radius: 6px;
+        }
+        pre {
+          padding: 12px 14px !important;
+          overflow-x: auto !important;
+        }
+        hr {
+          border: none;
+          border-top: 1px solid ${themeIsDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.1)'};
+          margin: 2em 0;
+        }
+        ::selection {
+          background: rgba(99, 102, 241, 0.32);
+        }
+      `
+    }
+
+    const measureHeight = () => {
+      const doc = iframeRef.current?.contentDocument
+      if (!doc?.documentElement || !doc?.body) return
+      const next = Math.max(
+        doc.documentElement.scrollHeight,
+        doc.body.scrollHeight,
+        120
+      )
+      setHeight((prev) => {
+        if (Math.abs(prev - next) > 4) {
+          onHeightChange()
+          return next
+        }
+        return prev
+      })
+    }
+
+    // Re-apply theme/typography changes immediately inside already-loaded chapters
+    useEffect(() => {
+      const doc = iframeRef.current?.contentDocument
+      if (!doc || !loaded) return
+      applyThemeToDoc(doc)
+      const raf = requestAnimationFrame(() => {
+        measureHeight()
+        setTimeout(measureHeight, 120)
+      })
+      return () => cancelAnimationFrame(raf)
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [
+      loaded,
+      themeBg,
+      themeFg,
+      themeAccent,
+      themeIsDark,
+      settings.fontFamily,
+      settings.fontSize,
+      settings.lineHeight,
+      settings.letterSpacing,
+      settings.textAlign,
+      settings.marginX,
+      settings.columns,
+    ])
+
+    const handleIframeLoad = () => {
+      const iframe = iframeRef.current
+      const doc = iframe?.contentDocument
+      if (!doc) return
+      applyThemeToDoc(doc)
+      setLoaded(true)
+      measureHeight()
+
+      // Watch images loading to recalculate chapter height cleanly
+      doc.querySelectorAll('img').forEach((img) => {
+        if (!img.complete) {
+          img.addEventListener('load', measureHeight, { once: true })
+          img.addEventListener('error', measureHeight, { once: true })
+        }
+      })
+
+      // Handle internal chapter/TOC links smoothly
+      doc.addEventListener('click', (e) => {
+        const anchor = (e.target as HTMLElement | null)?.closest?.('a')
+        const href = anchor?.getAttribute('href')
+        if (href && !href.startsWith('http://') && !href.startsWith('https://')) {
+          e.preventDefault()
+          onLinkClick(href)
+        }
+      })
+
+      // Handle text selection for highlights & notes
+      doc.addEventListener('mouseup', () => {
+        const sel = doc.getSelection()
+        const text = sel?.toString().trim()
+        if (text && sel && sel.rangeCount > 0) {
+          const rect = sel.getRangeAt(0).getBoundingClientRect()
+          onSelection({ text, locator: `sec:${index}`, rect })
+        }
+      })
+
+      // ResizeObserver for dynamic reflows
+      if (typeof ResizeObserver !== 'undefined' && doc.body) {
+        const ro = new ResizeObserver(() => measureHeight())
+        ro.observe(doc.body)
+      }
+      setTimeout(measureHeight, 250)
+    }
+
+    return (
+      <div
+        ref={wrapperRef}
+        data-section-index={index}
+        className="w-full"
+        style={{ minHeight: `${Math.min(height, 260)}px` }}
+      >
+        {!isFirst && (
+          <div className="my-10 flex items-center justify-center gap-4 opacity-30">
+            <div className="h-px flex-1" style={{ background: themeFg }} />
+            <span className="font-serif text-xs tracking-widest">✦</span>
+            <div className="h-px flex-1" style={{ background: themeFg }} />
+          </div>
+        )}
+        {url ? (
+          <iframe
+            ref={iframeRef}
+            src={url}
+            onLoad={handleIframeLoad}
+            title={`Section ${index + 1}`}
+            scrolling="no"
+            sandbox="allow-same-origin allow-scripts"
+            className="block w-full border-0 transition-opacity duration-200"
+            style={{
+              height: `${height}px`,
+              opacity: loaded ? 1 : 0,
+              background: themeBg,
+              colorScheme: themeIsDark ? 'dark' : 'light',
+            }}
+          />
+        ) : (
+          <div style={{ height: `${height}px` }} />
+        )}
+      </div>
+    )
+  }
+)
+
+ChapterBlock.displayName = 'ChapterBlock'
+
+export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Props>(
+  ({ book, buffer, settings, onRelocate, onTocLoaded, onSelection }, ref) => {
+    const scrollRef = useRef<HTMLDivElement>(null)
+    const sectionRefs = useRef<Map<number, HTMLDivElement>>(new Map())
+    const foliateBookRef = useRef<FoliateBook | null>(null)
+    const [sections, setSections] = useState<FoliateSection[]>([])
+    const [nearSet, setNearSet] = useState<Set<number>>(() => new Set([0, 1, 2]))
+    const [loading, setLoading] = useState(true)
+    const [error, setError] = useState<string | null>(null)
+    const [tocFlat, setTocFlat] = useState<{ label: string; index: number }[]>([])
+    const currentIndexRef = useRef(0)
+    const lastRatioRef = useRef(0)
+    const restoredRef = useRef(false)
+
+    const theme = resolveBookTheme(settings)
+
+    const scrollToSection = (index: number, smooth = true) => {
+      // Ensure target section and neighbors load immediately
+      setNearSet((prev) => {
+        const next = new Set(prev)
+        for (let i = Math.max(0, index - 1); i <= Math.min(sections.length - 1, index + 2); i++) {
+          next.add(i)
+        }
+        return next
+      })
+      requestAnimationFrame(() => {
+        const el = sectionRefs.current.get(index)
+        if (el && scrollRef.current) {
+          el.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
+        }
+      })
+    }
+
+    const handleHref = async (target: string | number) => {
+      const fb = foliateBookRef.current
+      if (!fb) return
+      if (typeof target === 'number') {
+        scrollToSection(Math.max(0, Math.min(fb.sections.length - 1, target)))
+        return
+      }
+      if (target.startsWith('sec:')) {
+        const idx = parseInt(target.slice(4), 10)
+        if (!Number.isNaN(idx)) scrollToSection(idx)
+        return
+      }
+      try {
+        const resolved = await fb.resolveHref?.(target)
+        if (resolved && typeof resolved.index === 'number') {
+          scrollToSection(resolved.index)
+        }
+      } catch {
+        // ignore unresolvable href
+      }
+    }
+
+    useImperativeHandle(ref, () => ({
+      prev: () => {
+        const el = scrollRef.current
+        if (el) el.scrollBy({ top: -el.clientHeight * 0.85, behavior: 'smooth' })
+      },
+      next: () => {
+        const el = scrollRef.current
+        if (el) el.scrollBy({ top: el.clientHeight * 0.85, behavior: 'smooth' })
+      },
+      goTo: (target) => {
+        handleHref(target)
+      },
+      goToFraction: (fraction) => {
+        const el = scrollRef.current
+        if (!el) return
+        const clamped = Math.max(0, Math.min(1, fraction))
+        const max = Math.max(0, el.scrollHeight - el.clientHeight)
+        el.scrollTo({ top: clamped * max, behavior: 'smooth' })
+        // Pre-warm sections around estimated index
+        if (sections.length > 0) {
+          const est = Math.floor(clamped * (sections.length - 1))
+          setNearSet((prev) => {
+            const next = new Set(prev)
+            for (let i = Math.max(0, est - 1); i <= Math.min(sections.length - 1, est + 2); i++) next.add(i)
+            return next
+          })
+        }
+      },
+      getCurrentLocator: () => `scroll:${lastRatioRef.current.toFixed(5)}:${currentIndexRef.current}`,
+      search: async (query: string) => {
+        const q = query.trim().toLowerCase()
+        if (!q || sections.length === 0) return []
+        const hits: SearchHit[] = []
+        for (let i = 0; i < sections.length; i++) {
+          try {
+            const doc = await sections[i].createDocument?.()
+            const text = doc?.body?.textContent?.replace(/\s+/g, ' ').trim() || ''
+            const lower = text.toLowerCase()
+            let idx = lower.indexOf(q)
+            let countOnSec = 0
+            while (idx !== -1 && countOnSec < 3 && hits.length < 80) {
+              const start = Math.max(0, idx - 45)
+              const end = Math.min(text.length, idx + q.length + 65)
+              const snippet = `${start > 0 ? '…' : ''}${text.slice(start, end).trim()}${end < text.length ? '…' : ''}`
+              hits.push({
+                id: `sec_hit_${i}_${idx}`,
+                label: `Section ${i + 1}`,
+                snippet,
+                target: `sec:${i}`,
+              })
+              countOnSec++
+              idx = lower.indexOf(q, idx + q.length)
+            }
+            if (hits.length >= 80) break
+          } catch {
+            // skip section if unreadable
+          }
+        }
+        return hits
+      },
+    }))
+
+    // Load entire book spine via foliate-js makeBook
+    useEffect(() => {
+      let cancelled = false
+      const init = async () => {
+        setLoading(true)
+        setError(null)
+        restoredRef.current = false
+        try {
+          const modPath = new URL('foliate-js/view.js', document.baseURI).href
+          const mod = await import(/* @vite-ignore */ modPath)
+          if (cancelled) return
+          const ext = book.format.toLowerCase()
+          const file = new File([buffer.slice(0)], `${book.title}.${ext}`)
+          const fb: FoliateBook = await mod.makeBook(file)
+          if (cancelled) {
+            fb?.destroy?.()
+            return
+          }
+          foliateBookRef.current = fb
+          const linearSections = (fb.sections || []).filter((s) => s.linear !== 'no')
+          const list = linearSections.length > 0 ? linearSections : fb.sections || []
+          setSections(list)
+
+          // Resolve initial chapter from saved locator
+          let startIdx = 0
+          if (book.locator?.startsWith('scroll:')) {
+            const parts = book.locator.split(':')
+            const idx = parseInt(parts[2] || '0', 10)
+            if (!Number.isNaN(idx)) startIdx = Math.max(0, Math.min(list.length - 1, idx))
+          } else if (book.progress > 0 && list.length > 1) {
+            startIdx = Math.floor(book.progress * (list.length - 1))
+          }
+
+          const initialSet = new Set<number>()
+          for (let i = Math.max(0, startIdx - 1); i <= Math.min(list.length - 1, startIdx + 3); i++) {
+            initialSet.add(i)
+          }
+          setNearSet(initialSet)
+
+          if (fb.toc) {
+            onTocLoaded(fb.toc)
+            const flat: { label: string; index: number }[] = []
+            const flatten = async (items: TocItem[]) => {
+              for (const item of items) {
+                try {
+                  const res = await fb.resolveHref?.(item.href)
+                  if (res && typeof res.index === 'number') {
+                    flat.push({ label: item.label, index: res.index })
+                  }
+                } catch {
+                  // ignore
+                }
+                if (item.subitems?.length) await flatten(item.subitems)
+              }
+            }
+            flatten(fb.toc).then(() => {
+              if (!cancelled) {
+                flat.sort((a, b) => a.index - b.index)
+                setTocFlat(flat)
+              }
+            })
+          }
+
+          setLoading(false)
+        } catch (err) {
+          if (!cancelled) {
+            setError(err instanceof Error ? err.message : 'Failed to open book')
+            setLoading(false)
+          }
+        }
+      }
+      init()
+      return () => {
+        cancelled = true
+        try {
+          foliateBookRef.current?.destroy?.()
+        } catch {
+          // ignore
+        }
+        foliateBookRef.current = null
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [book.id, buffer])
+
+    // Restore saved scroll position once sections render
+    useEffect(() => {
+      if (loading || restoredRef.current || sections.length === 0) return
+      restoredRef.current = true
+      const el = scrollRef.current
+      if (!el) return
+      if (book.locator?.startsWith('scroll:')) {
+        const parts = book.locator.split(':')
+        const idx = parseInt(parts[2] || '0', 10)
+        if (!Number.isNaN(idx) && idx > 0) {
+          setTimeout(() => scrollToSection(idx, false), 150)
+          return
+        }
+      }
+      if (book.progress > 0.01) {
+        setTimeout(() => {
+          const max = Math.max(0, el.scrollHeight - el.clientHeight)
+          el.scrollTop = book.progress * max
+        }, 200)
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [loading, sections.length])
+
+    // Track scroll via requestAnimationFrame to keep CPU low & smooth
+    const scrollRafRef = useRef<number | null>(null)
+    const handleScroll = () => {
+      if (scrollRafRef.current !== null) return
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null
+        const el = scrollRef.current
+        if (!el || sections.length === 0) return
+        const max = Math.max(1, el.scrollHeight - el.clientHeight)
+        const ratio = Math.min(1, Math.max(0, el.scrollTop / max))
+        lastRatioRef.current = ratio
+
+        // Find which section is currently at the top third of the viewport
+        const viewportMid = el.scrollTop + Math.min(220, el.clientHeight * 0.25)
+        let activeIdx = 0
+        sectionRefs.current.forEach((node, idx) => {
+          if (node.offsetTop <= viewportMid) {
+            if (idx >= activeIdx) activeIdx = idx
+          }
+        })
+        currentIndexRef.current = activeIdx
+
+        // Preload nearby chapters ahead and behind seamlessly
+        setNearSet((prev) => {
+          let changed = false
+          const next = new Set(prev)
+          for (let i = Math.max(0, activeIdx - 1); i <= Math.min(sections.length - 1, activeIdx + 2); i++) {
+            if (!next.has(i)) {
+              next.add(i)
+              changed = true
+            }
+          }
+          return changed ? next : prev
+        })
+
+        // Match active chapter title from flattened TOC
+        let activeChapter = ''
+        for (const item of tocFlat) {
+          if (item.index <= activeIdx) activeChapter = item.label
+          else break
+        }
+
+        onRelocate({
+          locator: `scroll:${ratio.toFixed(5)}:${activeIdx}`,
+          progress: ratio,
+          chapter: activeChapter || `Section ${activeIdx + 1} of ${sections.length}`,
+        })
+      })
+    }
+
+    // Smooth auto-scroll
+    useEffect(() => {
+      if (settings.autoScrollSpeed <= 0) return
+      const el = scrollRef.current
+      if (!el) return
+      let raf = 0
+      let last = performance.now()
+      const tick = (now: number) => {
+        const dt = Math.min(64, now - last)
+        last = now
+        el.scrollTop += (settings.autoScrollSpeed * 28 * dt) / 1000
+        raf = requestAnimationFrame(tick)
+      }
+      raf = requestAnimationFrame(tick)
+      return () => cancelAnimationFrame(raf)
+    }, [settings.autoScrollSpeed])
+
+    const mountRef = (index: number, el: HTMLDivElement | null) => {
+      if (el) sectionRefs.current.set(index, el)
+      else sectionRefs.current.delete(index)
+    }
+
+    const maxWidth = settings.fullWidth
+      ? '100%'
+      : settings.columns === 2
+        ? '1120px'
+        : `${Math.max(580, 920 - settings.marginX * 2)}px`
+
+    const sidePadding = settings.fullWidth ? Math.max(16, Math.min(80, settings.marginX)) : 24
+
+    return (
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="relative h-full w-full overflow-y-auto scroll-smooth"
+        style={{
+          background: theme.bg,
+          color: theme.fg,
+        }}
+      >
+        {loading && (
+          <div className="flex h-full items-center justify-center">
+            <div className="flex flex-col items-center gap-3">
+              <div
+                className="h-9 w-9 animate-spin rounded-full border-2 border-t-transparent"
+                style={{ borderColor: theme.accent, borderTopColor: 'transparent' }}
+              />
+              <span className="text-sm font-medium opacity-75">
+                Preparing full book for smooth scroll…
+              </span>
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="flex h-full items-center justify-center p-8">
+            <div className="max-w-md rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center">
+              <p className="font-semibold text-red-400">Could not render this book</p>
+              <p className="mt-2 text-xs opacity-80">{error}</p>
+            </div>
+          </div>
+        )}
+
+        {!loading && !error && (
+          <div
+            className="mx-auto w-full pt-12 pb-32"
+            style={{
+              maxWidth,
+              paddingLeft: `${sidePadding}px`,
+              paddingRight: `${sidePadding}px`,
+            }}
+          >
+            {/* Subtle book opening header */}
+            <div className="mb-12 text-center">
+              <div className="text-[11px] font-semibold tracking-[0.2em] uppercase opacity-45">
+                {book.format} · {sections.length} Sections
+              </div>
+              <h1 className="mt-3 font-serif text-3xl font-bold tracking-tight sm:text-4xl">
+                {book.title}
+              </h1>
+              <p className="mt-2 text-sm opacity-65">{book.author}</p>
+              <div
+                className="mx-auto mt-6 h-px w-20 opacity-25"
+                style={{ background: theme.fg }}
+              />
+            </div>
+
+            {sections.map((section, idx) => (
+              <ChapterBlock
+                key={`${book.id}_sec_${idx}`}
+                section={section}
+                index={idx}
+                isNear={nearSet.has(idx)}
+                isFirst={idx === 0}
+                settings={settings}
+                themeBg={theme.bg}
+                themeFg={theme.fg}
+                themeAccent={theme.accent}
+                themeIsDark={theme.isDark}
+                onMountRef={mountRef}
+                onSelection={onSelection}
+                onLinkClick={handleHref}
+                onHeightChange={() => {}}
+              />
+            ))}
+
+            {/* End of book marker */}
+            <div className="mt-16 flex flex-col items-center gap-2 py-12 text-center opacity-50">
+              <span className="font-serif text-xl">❦</span>
+              <span className="text-xs font-medium tracking-widest uppercase">
+                End of {book.title}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+)
+
+ContinuousBookReader.displayName = 'ContinuousBookReader'

@@ -1,0 +1,558 @@
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react'
+import * as pdfjsLib from 'pdfjs-dist'
+import 'pdfjs-dist/web/pdf_viewer.css'
+import type { BookRecord, HighlightRecord, ReaderSettings, SearchHit } from '../types'
+import { HIGHLIGHT_COLORS, resolveBookTheme } from '../themes'
+
+export interface PdfReaderHandle {
+  prev: () => void
+  next: () => void
+  goToPage: (page: number) => void
+  goToFraction: (fraction: number) => void
+  getCurrentPage: () => number
+  search: (query: string) => Promise<SearchHit[]>
+}
+
+export interface PdfHighlightRect {
+  x: number // normalized 0..1 relative to page width
+  y: number // normalized 0..1 relative to page height
+  w: number // normalized 0..1
+  h: number // normalized 0..1
+}
+
+interface Props {
+  book: BookRecord
+  buffer: ArrayBuffer
+  settings: ReaderSettings
+  highlights: HighlightRecord[]
+  onRelocate: (payload: { locator: string; progress: number; currentPage: number; totalPages: number }) => void
+  onSelection: (sel: { text: string; locator: string; rect: DOMRect }) => void
+}
+
+function parsePdfLocator(locator: string): { page: number; rects: PdfHighlightRect[] } | null {
+  if (!locator.startsWith('pdf:')) return null
+  const firstColon = locator.indexOf(':', 4)
+  if (firstColon === -1) {
+    const p = parseInt(locator.slice(4), 10)
+    return Number.isNaN(p) ? null : { page: p, rects: [] }
+  }
+  const page = parseInt(locator.slice(4, firstColon), 10)
+  if (Number.isNaN(page)) return null
+  try {
+    const rects = JSON.parse(locator.slice(firstColon + 1)) as PdfHighlightRect[]
+    return { page, rects: Array.isArray(rects) ? rects : [] }
+  } catch {
+    return { page, rects: [] }
+  }
+}
+
+interface PdfPageCanvasProps {
+  doc: pdfjsLib.PDFDocumentProxy
+  pageNum: number
+  zoom: number
+  filter: string
+  isDarkFilter: boolean
+  isNear: boolean
+  fullWidth: boolean
+  pageHighlights: { id: string; color: HighlightRecord['color']; rects: PdfHighlightRect[]; note?: string }[]
+  onMountRef: (pageNum: number, el: HTMLDivElement | null) => void
+  onSelection: (sel: { text: string; locator: string; rect: DOMRect }) => void
+}
+
+const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
+  ({ doc, pageNum, zoom, filter, isDarkFilter, isNear, fullWidth, pageHighlights, onMountRef, onSelection }) => {
+    const wrapperRef = useRef<HTMLDivElement>(null)
+    const canvasRef = useRef<HTMLCanvasElement>(null)
+    const textLayerRef = useRef<HTMLDivElement>(null)
+    const [size, setSize] = useState({ w: Math.round(620 * zoom), h: Math.round(800 * zoom) })
+    const [rendered, setRendered] = useState(false)
+
+    useEffect(() => {
+      onMountRef(pageNum, wrapperRef.current)
+      return () => onMountRef(pageNum, null)
+    }, [pageNum, onMountRef])
+
+    useEffect(() => {
+      if (!isNear) {
+        setRendered(false)
+        // Release GPU/RAM backing store for off-screen pages
+        const canvas = canvasRef.current
+        if (canvas) {
+          canvas.width = 0
+          canvas.height = 0
+        }
+        if (textLayerRef.current) {
+          textLayerRef.current.innerHTML = ''
+        }
+        return
+      }
+      let cancelled = false
+      let renderTask: { cancel: () => void; promise?: Promise<void> } | null = null
+      let textTask: { cancel?: () => void } | null = null
+
+      doc
+        .getPage(pageNum)
+        .then(async (page) => {
+          if (cancelled) return
+          const viewport = page.getViewport({ scale: zoom })
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+          const width = Math.floor(viewport.width)
+          const height = Math.floor(viewport.height)
+          setSize({ w: width, h: height })
+
+          const canvas = canvasRef.current
+          if (!canvas) return
+          canvas.width = Math.floor(viewport.width * dpr)
+          canvas.height = Math.floor(viewport.height * dpr)
+          canvas.style.width = `${width}px`
+          canvas.style.height = `${height}px`
+          const ctx = canvas.getContext('2d')
+          if (!ctx) return
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          renderTask = page.render({ canvasContext: ctx, viewport, canvas })
+          await renderTask.promise
+          if (cancelled) return
+          setRendered(true)
+
+          // Render exact PDF.js text layer aligned 1:1 with canvas
+          const tlContainer = textLayerRef.current
+          if (tlContainer) {
+            tlContainer.innerHTML = ''
+            tlContainer.style.setProperty('--scale-factor', String(zoom))
+            tlContainer.style.setProperty('--total-scale-factor', String(zoom))
+            tlContainer.style.width = `${width}px`
+            tlContainer.style.height = `${height}px`
+            try {
+              const textContent = await page.getTextContent()
+              if (cancelled) return
+              const tl = new pdfjsLib.TextLayer({
+                textContentSource: textContent,
+                container: tlContainer,
+                viewport,
+              })
+              textTask = tl as unknown as { cancel?: () => void }
+              await tl.render()
+            } catch {
+              // ignore on scanned/image-only PDFs
+            }
+          }
+        })
+        .catch(() => {})
+
+      return () => {
+        cancelled = true
+        renderTask?.cancel()
+        textTask?.cancel?.()
+      }
+    }, [doc, pageNum, zoom, isNear])
+
+    const handleMouseUp = () => {
+      // Wait a tick so selection finalizes cleanly
+      window.setTimeout(() => {
+        const sel = window.getSelection()
+        const text = sel?.toString().replace(/\s+/g, ' ').trim()
+        const container = wrapperRef.current
+        if (!text || !sel || sel.rangeCount === 0 || !container) return
+        const range = sel.getRangeAt(0)
+        if (!container.contains(range.commonAncestorContainer)) return
+
+        const box = container.getBoundingClientRect()
+        if (box.width <= 0 || box.height <= 0) return
+
+        // Filter out huge bounding rects that wrap empty space or whole containers
+        const rawRects = Array.from(range.getClientRects()).filter(
+          (r) => r.width > 1 && r.height > 1 && r.height < box.height * 0.25
+        )
+        const finalRects =
+          rawRects.length > 0
+            ? rawRects
+            : [range.getBoundingClientRect()].filter((r) => r.width > 1 && r.height > 1)
+
+        const normRects: PdfHighlightRect[] = finalRects.map((r) => ({
+          x: Math.max(0, Math.min(1, +((r.left - box.left) / box.width).toFixed(5))),
+          y: Math.max(0, Math.min(1, +((r.top - box.top) / box.height).toFixed(5))),
+          w: Math.max(0, Math.min(1, +(r.width / box.width).toFixed(5))),
+          h: Math.max(0, Math.min(1, +(r.height / box.height).toFixed(5))),
+        }))
+
+        onSelection({
+          text,
+          locator: `pdf:${pageNum}:${JSON.stringify(normRects)}`,
+          rect: range.getBoundingClientRect(),
+        })
+      }, 10)
+    }
+
+    return (
+      <div
+        ref={wrapperRef}
+        data-page-num={pageNum}
+        onMouseUp={handleMouseUp}
+        className={`moonshelf-pdf-page relative shrink-0 overflow-hidden bg-white shadow-[0_14px_38px_-12px_rgba(0,0,0,0.45)] ${
+          fullWidth ? 'rounded-none' : 'rounded-lg'
+        }`}
+        style={{
+          width: `${size.w}px`,
+          height: `${size.h}px`,
+        }}
+      >
+        {/* Filtered PDF Canvas */}
+        <canvas
+          ref={canvasRef}
+          className="block"
+          style={{
+            opacity: rendered ? 1 : 0,
+            filter: filter === 'none' ? undefined : filter,
+          }}
+        />
+
+        {/* Persistent Multi-Color Highlights Overlay */}
+        {pageHighlights.length > 0 && (
+          <div className="pointer-events-none absolute inset-0 z-[2]">
+            {pageHighlights.map((hl) =>
+              hl.rects.map((r, i) => (
+                <div
+                  key={`${hl.id}_${i}`}
+                  title={hl.note || undefined}
+                  style={{
+                    position: 'absolute',
+                    left: `${r.x * 100}%`,
+                    top: `${r.y * 100}%`,
+                    width: `${r.w * 100}%`,
+                    height: `${r.h * 100}%`,
+                    background: isDarkFilter
+                      ? HIGHLIGHT_COLORS[hl.color]?.bg.replace(/0\.\d+\)$/, '0.45)')
+                      : HIGHLIGHT_COLORS[hl.color]?.bg || HIGHLIGHT_COLORS.amber.bg,
+                    borderBottom: `2px solid ${HIGHLIGHT_COLORS[hl.color]?.stroke || '#f59e0b'}`,
+                    borderRadius: '2px',
+                    mixBlendMode: isDarkFilter ? 'normal' : 'multiply',
+                  }}
+                />
+              ))
+            )}
+          </div>
+        )}
+
+        {/* Selectable PDF.js Text Layer */}
+        <div ref={textLayerRef} className="textLayer" />
+
+        {!rendered && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-medium text-neutral-400">
+            Page {pageNum}
+          </div>
+        )}
+      </div>
+    )
+  }
+)
+
+PdfPageCanvas.displayName = 'PdfPageCanvas'
+
+export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
+  ({ book, buffer, settings, highlights, onRelocate, onSelection }, ref) => {
+    const [doc, setDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null)
+    const [pageNum, setPageNum] = useState<number>(Math.max(1, Number(book.locator) || 1))
+    const [totalPages, setTotalPages] = useState<number>(book.totalPages || 0)
+    const [nearSet, setNearSet] = useState<Set<number>>(() => new Set([1, 2, 3]))
+    const [loading, setLoading] = useState(true)
+    const [error, setError] = useState<string | null>(null)
+    const scrollRef = useRef<HTMLDivElement>(null)
+    const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map())
+    const restoredRef = useRef(false)
+    const [fitZoom, setFitZoom] = useState(settings.pdfZoom)
+
+    // True edge-to-edge Fit Width using ResizeObserver — NO artificial 250% cap!
+    useEffect(() => {
+      if (!settings.fullWidth || !doc) return
+      let cancelled = false
+      let baseWidth = 612
+
+      const updateZoom = () => {
+        const el = scrollRef.current
+        if (!el || cancelled) return
+        // Leave only tiny scrollbar breathing room so PDF fills the entire width
+        const avail = Math.max(300, el.clientWidth - 2)
+        const next = Math.max(0.4, Math.min(6.0, avail / baseWidth))
+        setFitZoom((prev) => (Math.abs(prev - next) > 0.01 ? next : prev))
+      }
+
+      doc
+        .getPage(1)
+        .then((page) => {
+          baseWidth = page.getViewport({ scale: 1 }).width || 612
+          updateZoom()
+        })
+        .catch(() => {})
+
+      const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateZoom) : null
+      if (ro && scrollRef.current) ro.observe(scrollRef.current)
+      window.addEventListener('resize', updateZoom)
+      return () => {
+        cancelled = true
+        ro?.disconnect()
+        window.removeEventListener('resize', updateZoom)
+      }
+    }, [settings.fullWidth, doc])
+
+    const effectiveZoom = settings.fullWidth ? fitZoom : settings.pdfZoom
+
+    // Group highlights by PDF page number
+    const highlightsByPage = React.useMemo(() => {
+      const map = new Map<
+        number,
+        { id: string; color: HighlightRecord['color']; rects: PdfHighlightRect[]; note?: string }[]
+      >()
+      for (const hl of highlights) {
+        const parsed = parsePdfLocator(hl.locator)
+        if (!parsed) continue
+        const list = map.get(parsed.page) || []
+        list.push({ id: hl.id, color: hl.color, rects: parsed.rects, note: hl.note })
+        map.set(parsed.page, list)
+      }
+      return map
+    }, [highlights])
+
+    const scrollToPage = (p: number, smooth = true) => {
+      const target = Math.max(1, Math.min(totalPages || 1, p))
+      setPageNum(target)
+      setNearSet((prev) => {
+        const next = new Set(prev)
+        for (let i = Math.max(1, target - 2); i <= Math.min(totalPages || 1, target + 2); i++) {
+          next.add(i)
+        }
+        return next
+      })
+      requestAnimationFrame(() => {
+        const el = pageRefs.current.get(target)
+        el?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
+      })
+    }
+
+    useImperativeHandle(ref, () => ({
+      prev: () => {
+        const el = scrollRef.current
+        if (el) el.scrollBy({ top: -el.clientHeight * 0.85, behavior: 'smooth' })
+      },
+      next: () => {
+        const el = scrollRef.current
+        if (el) el.scrollBy({ top: el.clientHeight * 0.85, behavior: 'smooth' })
+      },
+      goToPage: (p) => scrollToPage(p, true),
+      goToFraction: (fraction) => {
+        const p = Math.max(1, Math.min(totalPages || 1, Math.round(fraction * (totalPages || 1))))
+        scrollToPage(p, true)
+      },
+      getCurrentPage: () => pageNum,
+      search: async (query: string) => {
+        const q = query.trim().toLowerCase()
+        if (!doc || !q) return []
+        const hits: SearchHit[] = []
+        for (let p = 1; p <= doc.numPages; p++) {
+          try {
+            const page = await doc.getPage(p)
+            const tc = await page.getTextContent()
+            const text = tc.items
+              .map((it) => ('str' in it ? it.str : ''))
+              .join(' ')
+            const lower = text.toLowerCase()
+            let idx = lower.indexOf(q)
+            let countOnPage = 0
+            while (idx !== -1 && countOnPage < 3 && hits.length < 80) {
+              const start = Math.max(0, idx - 45)
+              const end = Math.min(text.length, idx + q.length + 65)
+              const snippet = `${start > 0 ? '…' : ''}${text.slice(start, end).trim()}${end < text.length ? '…' : ''}`
+              hits.push({
+                id: `pdf_hit_${p}_${idx}`,
+                label: `Page ${p}`,
+                snippet,
+                target: p,
+              })
+              countOnPage++
+              idx = lower.indexOf(q, idx + q.length)
+            }
+            if (hits.length >= 80) break
+          } catch {
+            // skip unreadable page
+          }
+        }
+        return hits
+      },
+    }))
+
+    useEffect(() => {
+      let active = true
+      restoredRef.current = false
+      setLoading(true)
+      setError(null)
+      const loadingTask = pdfjsLib.getDocument({ data: buffer.slice(0) })
+      loadingTask.promise
+        .then((pdf) => {
+          if (!active) {
+            loadingTask.destroy()
+            return
+          }
+          setDoc(pdf)
+          setTotalPages(pdf.numPages)
+          const initial = Math.max(1, Math.min(pdf.numPages, Number(book.locator) || 1))
+          setPageNum(initial)
+          const initSet = new Set<number>()
+          for (let i = Math.max(1, initial - 2); i <= Math.min(pdf.numPages, initial + 3); i++) {
+            initSet.add(i)
+          }
+          setNearSet(initSet)
+          setLoading(false)
+        })
+        .catch((err) => {
+          if (!active) return
+          setError(err instanceof Error ? err.message : 'Failed to open PDF')
+          setLoading(false)
+        })
+      return () => {
+        active = false
+        loadingTask.destroy()
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [book.id, buffer])
+
+    useEffect(() => {
+      if (loading || restoredRef.current || !totalPages) return
+      restoredRef.current = true
+      const initial = Math.max(1, Math.min(totalPages, Number(book.locator) || 1))
+      if (initial > 1) {
+        setTimeout(() => scrollToPage(initial, false), 150)
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [loading, totalPages])
+
+    const scrollRafRef = useRef<number | null>(null)
+    const handleScroll = () => {
+      if (scrollRafRef.current !== null) return
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null
+        const el = scrollRef.current
+        if (!el || !totalPages) return
+        const probe = el.scrollTop + el.clientHeight * 0.3
+        let active = 1
+        pageRefs.current.forEach((node, p) => {
+          if (node.offsetTop <= probe && p >= active) active = p
+        })
+        setPageNum((prev) => (prev === active ? prev : active))
+
+        const lo = Math.max(1, active - 1)
+        const hi = Math.min(totalPages, active + 2)
+        setNearSet((prev) => {
+          if (prev.size === hi - lo + 1) {
+            let same = true
+            for (let i = lo; i <= hi; i++) if (!prev.has(i)) { same = false; break }
+            if (same) return prev
+          }
+          const next = new Set<number>()
+          for (let i = lo; i <= hi; i++) next.add(i)
+          return next
+        })
+
+        const max = Math.max(1, el.scrollHeight - el.clientHeight)
+        const progress = Math.min(1, Math.max(0, el.scrollTop / max))
+        onRelocate({
+          locator: String(active),
+          progress,
+          currentPage: active,
+          totalPages,
+        })
+      })
+    }
+
+    // Smooth auto-scroll
+    useEffect(() => {
+      if (settings.autoScrollSpeed <= 0) return
+      const el = scrollRef.current
+      if (!el) return
+      let raf = 0
+      let last = performance.now()
+      const tick = (now: number) => {
+        const dt = Math.min(64, now - last)
+        last = now
+        el.scrollTop += (settings.autoScrollSpeed * 32 * dt) / 1000
+        raf = requestAnimationFrame(tick)
+      }
+      raf = requestAnimationFrame(tick)
+      return () => cancelAnimationFrame(raf)
+    }, [settings.autoScrollSpeed])
+
+    const mountRef = (p: number, el: HTMLDivElement | null) => {
+      if (el) pageRefs.current.set(p, el)
+      else pageRefs.current.delete(p)
+    }
+
+    const theme = resolveBookTheme(settings)
+    const isDarkFilter = theme.isDark
+    const pdfFilter = (() => {
+      if (settings.bookThemeId === 'night-oled') {
+        return 'invert(1) hue-rotate(180deg) contrast(1.04)'
+      }
+      if (settings.bookThemeId === 'solarized-dark') {
+        return 'invert(0.88) hue-rotate(180deg) sepia(0.25)'
+      }
+      if (settings.bookThemeId === 'sepia' || settings.bookThemeId === 'parchment') {
+        return 'sepia(0.32) brightness(0.96)'
+      }
+      if (settings.bookThemeId === 'soft-green') {
+        return 'sepia(0.18) hue-rotate(55deg) brightness(0.94)'
+      }
+      if (settings.bookThemeId === 'e-ink') {
+        return 'grayscale(1) contrast(1.15)'
+      }
+      if (settings.bookThemeId === 'custom') {
+        return theme.isDark
+          ? 'invert(0.92) hue-rotate(180deg) contrast(1.04)'
+          : 'brightness(0.97) contrast(1.02)'
+      }
+      return 'none'
+    })()
+
+    const pageList = Array.from({ length: totalPages }, (_, i) => i + 1)
+
+    return (
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className={`relative flex h-full w-full flex-col items-center overflow-auto ${
+          settings.fullWidth ? 'px-0 pt-0 pb-20' : 'px-4 pt-6 pb-24'
+        }`}
+        style={{ background: settings.bookThemeId === 'custom' ? theme.bg : theme.isDark ? '#050507' : '#dde1e8' }}
+      >
+        {loading && (
+          <div className="flex h-full items-center justify-center">
+            <div className="h-9 w-9 animate-spin rounded-full border-2 border-indigo-400 border-t-transparent" />
+          </div>
+        )}
+        {error && (
+          <div className="my-auto rounded-xl border border-red-500/30 bg-red-500/10 p-6 text-center text-red-400">
+            {error}
+          </div>
+        )}
+        {!loading && !error && doc && (
+          <div className={`flex flex-col items-center ${settings.fullWidth ? 'gap-2' : 'gap-6'}`}>
+            {pageList.map((p) => (
+              <PdfPageCanvas
+                key={p}
+                doc={doc}
+                pageNum={p}
+                zoom={effectiveZoom}
+                filter={pdfFilter}
+                isDarkFilter={isDarkFilter}
+                isNear={nearSet.has(p)}
+                fullWidth={settings.fullWidth}
+                pageHighlights={highlightsByPage.get(p) || []}
+                onMountRef={mountRef}
+                onSelection={onSelection}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+)
+
+PdfReader.displayName = 'PdfReader'
