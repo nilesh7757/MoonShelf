@@ -80,19 +80,18 @@ export interface AppTheme {
 }
 
 export type BookThemeId =
-  | 'day'
   | 'cotton-rag'
   | 'laid-paper'
-  | 'sepia'
   | 'parchment'
   | 'oatmeal'
   | 'kozo-washi'
   | 'archival-blue'
-  | 'soft-green'
-  | 'solarized-light'
-  | 'solarized-dark'
-  | 'night-oled'
-  | 'e-ink'
+  | 'cotton-rag-dark'
+  | 'laid-paper-dark'
+  | 'parchment-dark'
+  | 'oatmeal-dark'
+  | 'kozo-washi-dark'
+  | 'archival-blue-dark'
   | 'custom'
 
 export interface BookTheme {

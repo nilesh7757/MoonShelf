@@ -9,19 +9,20 @@ export const APP_THEMES: AppTheme[] = [
 ]
 
 export const BOOK_THEMES: BookTheme[] = [
+  // 6 Tactile Light Paper Themes
   { id: 'cotton-rag', name: 'Cotton Rag', bg: '#faf6ee', fg: '#26211c', accent: '#92400e', isDark: false, texture: 'grain' },
   { id: 'laid-paper', name: 'Laid Paper', bg: '#f6f1e6', fg: '#2c251d', accent: '#7c2d12', isDark: false, texture: 'laid' },
   { id: 'parchment', name: 'Parchment', bg: '#ede2cb', fg: '#2f2419', accent: '#854d0e', isDark: false, texture: 'grain' },
   { id: 'oatmeal', name: 'Oatmeal', bg: '#e8e0d0', fg: '#2d2922', accent: '#6b4c35', isDark: false, texture: 'speckle' },
   { id: 'kozo-washi', name: 'Kozo Washi', bg: '#f4eee2', fg: '#2a241e', accent: '#9f1239', isDark: false, texture: 'washi' },
   { id: 'archival-blue', name: 'Archival', bg: '#e4e9ee', fg: '#1e2730', accent: '#1d4ed8', isDark: false, texture: 'grain' },
-  { id: 'sepia', name: 'Sepia', bg: '#f4ecd8', fg: '#3f3021', accent: '#a16207', isDark: false, texture: 'grain' },
-  { id: 'soft-green', name: 'Eye Comfort', bg: '#cce8cf', fg: '#1c2b1e', accent: '#15803d', isDark: false },
-  { id: 'day', name: 'Crisp Day', bg: '#ffffff', fg: '#1c1e26', accent: '#3b82f6', isDark: false },
-  { id: 'e-ink', name: 'E-Ink Paper', bg: '#e8e8e4', fg: '#111111', accent: '#111111', isDark: false, texture: 'grain' },
-  { id: 'solarized-light', name: 'Solar Light', bg: '#fdf6e3', fg: '#586e75', accent: '#268bd2', isDark: false },
-  { id: 'solarized-dark', name: 'Solar Dark', bg: '#002b36', fg: '#93a1a1', accent: '#2aa198', isDark: true },
-  { id: 'night-oled', name: 'Night OLED', bg: '#000000', fg: '#b8bec9', accent: '#60a5fa', isDark: true },
+  // Matching 6 Tactile Dark Paper Themes
+  { id: 'cotton-rag-dark', name: 'Cotton Dark', bg: '#161412', fg: '#d8d0c4', accent: '#d97706', isDark: true, texture: 'grain' },
+  { id: 'laid-paper-dark', name: 'Laid Dark', bg: '#181512', fg: '#d4cabd', accent: '#c2713a', isDark: true, texture: 'laid' },
+  { id: 'parchment-dark', name: 'Parchment Dark', bg: '#1c1813', fg: '#d5c7b0', accent: '#ca8a04', isDark: true, texture: 'grain' },
+  { id: 'oatmeal-dark', name: 'Oatmeal Dark', bg: '#191714', fg: '#cfc8bc', accent: '#a88464', isDark: true, texture: 'speckle' },
+  { id: 'kozo-washi-dark', name: 'Washi Dark', bg: '#171413', fg: '#d8cfc6', accent: '#fb7185', isDark: true, texture: 'washi' },
+  { id: 'archival-blue-dark', name: 'Archival Dark', bg: '#11161c', fg: '#c8d3de', accent: '#60a5fa', isDark: true, texture: 'grain' },
 ]
 
 export const FONT_OPTIONS = [
@@ -41,7 +42,7 @@ export const HIGHLIGHT_COLORS = {
 } as const
 
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
-  bookThemeId: 'sepia',
+  bookThemeId: 'parchment',
   customBg: '#f6f1e7',
   customFg: '#22201c',
   fontFamily: 'Georgia, "Noto Serif", "Liberation Serif", serif',
@@ -80,5 +81,5 @@ export function resolveBookTheme(settings: ReaderSettings): BookTheme {
       isDark: lum < 0.5,
     }
   }
-  return BOOK_THEMES.find((t) => t.id === settings.bookThemeId) ?? BOOK_THEMES[1]
+  return BOOK_THEMES.find((t) => t.id === settings.bookThemeId) ?? BOOK_THEMES[2]
 }

@@ -663,8 +663,8 @@ export const ReaderWorkspace: React.FC<Props> = ({
             </>
           )}
 
-          {/* Paper Texture Overlay (pure CSS/SVG, 0% idle CPU) */}
-          {bookTheme.texture && !bookTheme.isDark && (
+          {/* Paper Texture Overlay (pure CSS/SVG, 0% idle CPU — subtle on both light & dark themes) */}
+          {bookTheme.texture && (
             <div
               className={`pointer-events-none absolute inset-0 z-10 ${
                 bookTheme.texture === 'laid'
@@ -675,7 +675,11 @@ export const ReaderWorkspace: React.FC<Props> = ({
                       ? 'paper-texture-speckle'
                       : 'paper-texture-grain'
               }`}
-              style={{ mixBlendMode: 'multiply' }}
+              style={{
+                mixBlendMode: bookTheme.isDark ? 'screen' : 'multiply',
+                opacity: bookTheme.isDark ? 0.35 : 1,
+                filter: bookTheme.isDark ? 'invert(1)' : undefined,
+              }}
             />
           )}
 
@@ -695,23 +699,23 @@ export const ReaderWorkspace: React.FC<Props> = ({
           {settings.pageEdges && (
             <>
               <div
-                className="pointer-events-none absolute inset-y-0 left-0 z-10 transition-all duration-300"
+                className="pointer-events-none fixed inset-y-0 left-0 z-30 transition-all duration-300"
                 style={{
-                  width: `${Math.round(2 + progress * 10)}px`,
+                  width: `${Math.round(4 + progress * 12)}px`,
                   background: bookTheme.isDark
-                    ? 'repeating-linear-gradient(90deg, rgba(255,255,255,0.07) 0px, rgba(255,255,255,0.02) 1px, transparent 2px)'
-                    : 'repeating-linear-gradient(90deg, rgba(90,70,45,0.18) 0px, rgba(255,252,245,0.55) 1px, rgba(90,70,45,0.08) 2px)',
-                  boxShadow: bookTheme.isDark ? 'inset -3px 0 6px rgba(0,0,0,0.6)' : 'inset -3px 0 6px rgba(60,40,15,0.14)',
+                    ? 'repeating-linear-gradient(90deg, rgba(255,255,255,0.12) 0px, rgba(255,255,255,0.03) 1px, rgba(0,0,0,0.2) 2px)'
+                    : 'repeating-linear-gradient(90deg, rgba(90,70,45,0.22) 0px, rgba(255,252,245,0.65) 1px, rgba(90,70,45,0.1) 2px)',
+                  boxShadow: bookTheme.isDark ? 'inset -4px 0 8px rgba(0,0,0,0.7)' : 'inset -4px 0 8px rgba(60,40,15,0.18)',
                 }}
               />
               <div
-                className="pointer-events-none absolute inset-y-0 right-0 z-10 transition-all duration-300"
+                className="pointer-events-none fixed inset-y-0 right-0 z-30 transition-all duration-300"
                 style={{
-                  width: `${Math.round(2 + (1 - progress) * 10)}px`,
+                  width: `${Math.round(4 + (1 - progress) * 12)}px`,
                   background: bookTheme.isDark
-                    ? 'repeating-linear-gradient(90deg, transparent 0px, rgba(255,255,255,0.02) 1px, rgba(255,255,255,0.07) 2px)'
-                    : 'repeating-linear-gradient(90deg, rgba(90,70,45,0.08) 0px, rgba(255,252,245,0.55) 1px, rgba(90,70,45,0.18) 2px)',
-                  boxShadow: bookTheme.isDark ? 'inset 3px 0 6px rgba(0,0,0,0.6)' : 'inset 3px 0 6px rgba(60,40,15,0.14)',
+                    ? 'repeating-linear-gradient(90deg, rgba(0,0,0,0.2) 0px, rgba(255,255,255,0.03) 1px, rgba(255,255,255,0.12) 2px)'
+                    : 'repeating-linear-gradient(90deg, rgba(90,70,45,0.1) 0px, rgba(255,252,245,0.65) 1px, rgba(90,70,45,0.22) 2px)',
+                  boxShadow: bookTheme.isDark ? 'inset 4px 0 8px rgba(0,0,0,0.7)' : 'inset 4px 0 8px rgba(60,40,15,0.18)',
                 }}
               />
             </>

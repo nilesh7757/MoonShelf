@@ -487,17 +487,11 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
     const theme = resolveBookTheme(settings)
     const isDarkFilter = theme.isDark
     const pdfFilter = (() => {
-      if (settings.bookThemeId === 'night-oled') {
-        return 'invert(1) hue-rotate(180deg) contrast(1.04)'
-      }
-      if (settings.bookThemeId === 'solarized-dark') {
-        return 'invert(0.88) hue-rotate(180deg) sepia(0.25)'
-      }
-      if (settings.bookThemeId === 'sepia' || settings.bookThemeId === 'parchment') {
-        return 'sepia(0.32) brightness(0.96)'
-      }
       if (settings.bookThemeId === 'cotton-rag' || settings.bookThemeId === 'laid-paper' || settings.bookThemeId === 'kozo-washi') {
         return 'sepia(0.14) brightness(0.97) contrast(0.99)'
+      }
+      if (settings.bookThemeId === 'parchment') {
+        return 'sepia(0.32) brightness(0.96)'
       }
       if (settings.bookThemeId === 'oatmeal') {
         return 'sepia(0.24) brightness(0.92) contrast(0.98)'
@@ -505,11 +499,20 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
       if (settings.bookThemeId === 'archival-blue') {
         return 'sepia(0.08) hue-rotate(175deg) brightness(0.95) contrast(0.99)'
       }
-      if (settings.bookThemeId === 'soft-green') {
-        return 'sepia(0.18) hue-rotate(55deg) brightness(0.94)'
+      if (settings.bookThemeId === 'cotton-rag-dark' || settings.bookThemeId === 'laid-paper-dark') {
+        return 'invert(0.92) hue-rotate(180deg) sepia(0.14) brightness(0.96)'
       }
-      if (settings.bookThemeId === 'e-ink') {
-        return 'grayscale(1) contrast(1.15)'
+      if (settings.bookThemeId === 'parchment-dark') {
+        return 'invert(0.91) hue-rotate(180deg) sepia(0.28) brightness(0.92)'
+      }
+      if (settings.bookThemeId === 'oatmeal-dark') {
+        return 'invert(0.9) hue-rotate(180deg) sepia(0.18) brightness(0.9) contrast(0.98)'
+      }
+      if (settings.bookThemeId === 'kozo-washi-dark') {
+        return 'invert(0.92) hue-rotate(180deg) sepia(0.16) brightness(0.94)'
+      }
+      if (settings.bookThemeId === 'archival-blue-dark') {
+        return 'invert(0.93) hue-rotate(180deg) brightness(0.94) contrast(1.04)'
       }
       if (settings.bookThemeId === 'custom') {
         return theme.isDark
