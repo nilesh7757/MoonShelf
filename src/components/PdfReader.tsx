@@ -2,6 +2,7 @@ import React, { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import * as pdfjsLib from 'pdfjs-dist'
 import 'pdfjs-dist/web/pdf_viewer.css'
 import type { BookRecord, HighlightRecord, ReaderSettings, SearchHit } from '../types'
+import type { TocItem } from './FoliateReader'
 import { HIGHLIGHT_COLORS, resolveBookTheme } from '../themes'
 
 export interface PdfReaderHandle {
@@ -27,6 +28,7 @@ interface Props {
   highlights: HighlightRecord[]
   onRelocate: (payload: { locator: string; progress: number; currentPage: number; totalPages: number }) => void
   onSelection: (sel: { text: string; locator: string; rect: DOMRect }) => void
+  onTocLoaded?: (toc: TocItem[]) => void
 }
 
 function parsePdfLocator(locator: string): { page: number; rects: PdfHighlightRect[] } | null {
@@ -327,7 +329,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
 PdfPageCanvas.displayName = 'PdfPageCanvas'
 
 export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
-  ({ book, buffer, settings, highlights, onRelocate, onSelection }, ref) => {
+  ({ book, buffer, settings, highlights, onRelocate, onSelection, onTocLoaded }, ref) => {
     const [doc, setDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null)
     const [pageNum, setPageNum] = useState<number>(Math.max(1, Number(book.locator) || 1))
     const [totalPages, setTotalPages] = useState<number>(book.totalPages || 0)
@@ -479,6 +481,46 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
           }
           setNearSet(initSet)
           setLoading(false)
+
+          // Extract embedded PDF Outline / Table of Contents recursively
+          if (onTocLoaded) {
+            pdf
+              .getOutline()
+              .then(async (outline) => {
+                if (!active || !outline?.length) {
+                  onTocLoaded([])
+                  return
+                }
+                const convert = async (items: typeof outline): Promise<TocItem[]> => {
+                  const out: TocItem[] = []
+                  for (const item of items) {
+                    let href = ''
+                    if (item.dest) {
+                      try {
+                        const resolved =
+                          typeof item.dest === 'string'
+                            ? await pdf.getDestination(item.dest)
+                            : item.dest
+                        if (Array.isArray(resolved) && resolved[0]) {
+                          const idx = await pdf.getPageIndex(
+                            resolved[0] as Parameters<typeof pdf.getPageIndex>[0]
+                          )
+                          if (typeof idx === 'number') href = `pdfpage:${idx + 1}`
+                        }
+                      } catch {
+                        // ignore unresolvable outline item
+                      }
+                    }
+                    const subitems = item.items?.length ? await convert(item.items) : undefined
+                    out.push({ label: item.title || 'Untitled', href, subitems })
+                  }
+                  return out
+                }
+                const tocTree = await convert(outline)
+                if (active) onTocLoaded(tocTree)
+              })
+              .catch(() => onTocLoaded([]))
+          }
         })
         .catch((err) => {
           if (!active) return

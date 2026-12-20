@@ -323,8 +323,14 @@ export const ReaderWorkspace: React.FC<Props> = ({
       <div key={`${item.href}_${i}`}>
         <button
           onClick={() => {
+            if (!item.href) return
             pushJumpSpot()
-            getActiveRef()?.goTo(item.href)
+            if (isPdf && item.href.startsWith('pdfpage:')) {
+              const p = parseInt(item.href.slice(8), 10)
+              if (!Number.isNaN(p)) pdfRef.current?.goToPage(p)
+            } else {
+              getActiveRef()?.goTo(item.href)
+            }
             setPanel('none')
           }}
           className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm transition hover:bg-[var(--bg-hover)]"
@@ -479,7 +485,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
             {settings.autoScrollSpeed > 0 ? <Pause size={17} /> : <Play size={17} />}
           </button>
 
-          {!isPdf && !isTxt && (
+          {!isTxt && (
             <button
               onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}
               className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
@@ -557,6 +563,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
               buffer={buffer}
               settings={settings}
               highlights={highlights}
+              onTocLoaded={setToc}
               onSelection={(sel) => {
                 setSelection(sel)
                 setShowNoteInput(false)
