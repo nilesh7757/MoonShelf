@@ -9,14 +9,19 @@ export const APP_THEMES: AppTheme[] = [
 ]
 
 export const BOOK_THEMES: BookTheme[] = [
-  { id: 'day', name: 'Crisp Day', bg: '#ffffff', fg: '#1c1e26', accent: '#3b82f6', isDark: false },
-  { id: 'sepia', name: 'Sepia', bg: '#f4ecd8', fg: '#3f3021', accent: '#a16207', isDark: false },
-  { id: 'parchment', name: 'Parchment', bg: '#ede2cb', fg: '#2f2419', accent: '#8b5cf6', isDark: false },
+  { id: 'cotton-rag', name: 'Cotton Rag', bg: '#faf6ee', fg: '#26211c', accent: '#92400e', isDark: false, texture: 'grain' },
+  { id: 'laid-paper', name: 'Laid Paper', bg: '#f6f1e6', fg: '#2c251d', accent: '#7c2d12', isDark: false, texture: 'laid' },
+  { id: 'parchment', name: 'Parchment', bg: '#ede2cb', fg: '#2f2419', accent: '#854d0e', isDark: false, texture: 'grain' },
+  { id: 'oatmeal', name: 'Oatmeal', bg: '#e8e0d0', fg: '#2d2922', accent: '#6b4c35', isDark: false, texture: 'speckle' },
+  { id: 'kozo-washi', name: 'Kozo Washi', bg: '#f4eee2', fg: '#2a241e', accent: '#9f1239', isDark: false, texture: 'washi' },
+  { id: 'archival-blue', name: 'Archival', bg: '#e4e9ee', fg: '#1e2730', accent: '#1d4ed8', isDark: false, texture: 'grain' },
+  { id: 'sepia', name: 'Sepia', bg: '#f4ecd8', fg: '#3f3021', accent: '#a16207', isDark: false, texture: 'grain' },
   { id: 'soft-green', name: 'Eye Comfort', bg: '#cce8cf', fg: '#1c2b1e', accent: '#15803d', isDark: false },
+  { id: 'day', name: 'Crisp Day', bg: '#ffffff', fg: '#1c1e26', accent: '#3b82f6', isDark: false },
+  { id: 'e-ink', name: 'E-Ink Paper', bg: '#e8e8e4', fg: '#111111', accent: '#111111', isDark: false, texture: 'grain' },
   { id: 'solarized-light', name: 'Solar Light', bg: '#fdf6e3', fg: '#586e75', accent: '#268bd2', isDark: false },
   { id: 'solarized-dark', name: 'Solar Dark', bg: '#002b36', fg: '#93a1a1', accent: '#2aa198', isDark: true },
   { id: 'night-oled', name: 'Night OLED', bg: '#000000', fg: '#b8bec9', accent: '#60a5fa', isDark: true },
-  { id: 'e-ink', name: 'E-Ink Paper', bg: '#e8e8e4', fg: '#111111', accent: '#111111', isDark: false },
 ]
 
 export const FONT_OPTIONS = [
@@ -53,6 +58,9 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   readingRuler: false,
   autoScrollSpeed: 0,
   fullWidth: true,
+  lampVignette: true,
+  pageEdges: true,
+  paperSound: false,
   pdfZoom: 1.25,
 }
 

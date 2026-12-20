@@ -81,8 +81,13 @@ export interface AppTheme {
 
 export type BookThemeId =
   | 'day'
+  | 'cotton-rag'
+  | 'laid-paper'
   | 'sepia'
   | 'parchment'
+  | 'oatmeal'
+  | 'kozo-washi'
+  | 'archival-blue'
   | 'soft-green'
   | 'solarized-light'
   | 'solarized-dark'
@@ -97,6 +102,7 @@ export interface BookTheme {
   fg: string
   accent: string
   isDark: boolean
+  texture?: 'grain' | 'laid' | 'washi' | 'speckle'
 }
 
 export interface ReaderSettings {
@@ -117,7 +123,10 @@ export interface ReaderSettings {
   readingRuler: boolean
   autoScrollSpeed: number // 0 (off) to 5
   fullWidth: boolean // fill whole window horizontally
-  pdfZoom: number // 0.6 to 2.5
+  lampVignette: boolean // warm reading-lamp radial lighting
+  pageEdges: boolean // stacked physical book edge thickness
+  paperSound: boolean // subtle Web Audio page-turn rustle
+  pdfZoom: number // 0.6 to 5.0
 }
 
 export interface ElectronAPI {

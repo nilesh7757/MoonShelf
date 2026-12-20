@@ -496,6 +496,15 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
       if (settings.bookThemeId === 'sepia' || settings.bookThemeId === 'parchment') {
         return 'sepia(0.32) brightness(0.96)'
       }
+      if (settings.bookThemeId === 'cotton-rag' || settings.bookThemeId === 'laid-paper' || settings.bookThemeId === 'kozo-washi') {
+        return 'sepia(0.14) brightness(0.97) contrast(0.99)'
+      }
+      if (settings.bookThemeId === 'oatmeal') {
+        return 'sepia(0.24) brightness(0.92) contrast(0.98)'
+      }
+      if (settings.bookThemeId === 'archival-blue') {
+        return 'sepia(0.08) hue-rotate(175deg) brightness(0.95) contrast(0.99)'
+      }
       if (settings.bookThemeId === 'soft-green') {
         return 'sepia(0.18) hue-rotate(55deg) brightness(0.94)'
       }

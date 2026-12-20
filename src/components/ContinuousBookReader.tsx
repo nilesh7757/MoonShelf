@@ -123,7 +123,18 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
           padding: 0 0 18px 0 !important;
           overflow: hidden !important;
           word-wrap: break-word !important;
+          text-rendering: optimizeLegibility;
+          font-variant-ligatures: common-ligatures;
           -webkit-font-smoothing: antialiased;
+        }
+        p:first-of-type::first-letter {
+          font-family: Georgia, "Noto Serif", serif !important;
+          font-size: 2.8em !important;
+          font-weight: 700 !important;
+          float: left !important;
+          line-height: 0.85 !important;
+          margin: 0.06em 0.14em 0 0 !important;
+          color: ${themeAccent} !important;
         }
         p, li, div, span, blockquote, td, th, dd, dt {
           color: ${themeFg} !important;

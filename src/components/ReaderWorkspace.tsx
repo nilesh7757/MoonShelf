@@ -40,6 +40,7 @@ import { ContinuousBookReader, type ContinuousReaderHandle } from './ContinuousB
 import { PdfReader, type PdfReaderHandle } from './PdfReader'
 import { TextReader } from './TextReader'
 import { formatReadingTime } from '../lib/bookUtils'
+import { playPaperRustle } from '../lib/paperSound'
 
 interface Props {
   book: BookRecord
@@ -141,8 +142,10 @@ export const ReaderWorkspace: React.FC<Props> = ({
         return
       }
       if (e.key === 'ArrowRight' || e.key === 'j') {
+        if (settings.paperSound) playPaperRustle(0.06)
         isPdf ? pdfRef.current?.next() : getActiveRef()?.next()
       } else if (e.key === 'ArrowLeft' || e.key === 'k') {
+        if (settings.paperSound) playPaperRustle(0.06)
         isPdf ? pdfRef.current?.prev() : getActiveRef()?.prev()
       } else if (e.key === 't' || e.key === 'T') {
         const idx = BOOK_THEMES.findIndex((t) => t.id === settings.bookThemeId)
@@ -197,6 +200,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
   const isCurrentBookmarked = bookmarks.some((b) => b.locator && b.locator === currentLocator)
 
   const handleQuickBookmark = () => {
+    if (settings.paperSound) playPaperRustle(0.09)
     if (isCurrentBookmarked) {
       const existing = bookmarks.find((b) => b.locator === currentLocator)
       if (existing) onDeleteBookmark(existing.id)
@@ -657,6 +661,70 @@ export const ReaderWorkspace: React.FC<Props> = ({
                 </span>
               </button>
             </>
+          )}
+
+          {/* Paper Texture Overlay (pure CSS/SVG, 0% idle CPU) */}
+          {bookTheme.texture && !bookTheme.isDark && (
+            <div
+              className={`pointer-events-none absolute inset-0 z-10 ${
+                bookTheme.texture === 'laid'
+                  ? 'paper-texture-laid'
+                  : bookTheme.texture === 'washi'
+                    ? 'paper-texture-washi'
+                    : bookTheme.texture === 'speckle'
+                      ? 'paper-texture-speckle'
+                      : 'paper-texture-grain'
+              }`}
+              style={{ mixBlendMode: 'multiply' }}
+            />
+          )}
+
+          {/* Warm Reading-Lamp Vignette */}
+          {settings.lampVignette && (
+            <div
+              className="pointer-events-none absolute inset-0 z-10"
+              style={{
+                background: bookTheme.isDark
+                  ? 'radial-gradient(ellipse at center, rgba(255,220,170,0.03) 0%, rgba(0,0,0,0) 58%, rgba(0,0,0,0.38) 100%)'
+                  : 'radial-gradient(ellipse at center, rgba(255,250,235,0.06) 0%, rgba(120,90,40,0) 60%, rgba(70,48,20,0.16) 100%)',
+              }}
+            />
+          )}
+
+          {/* Dynamic Stacked Physical Page Edges (shifts thickness with reading progress) */}
+          {settings.pageEdges && (
+            <>
+              <div
+                className="pointer-events-none absolute inset-y-0 left-0 z-10 transition-all duration-300"
+                style={{
+                  width: `${Math.round(2 + progress * 10)}px`,
+                  background: bookTheme.isDark
+                    ? 'repeating-linear-gradient(90deg, rgba(255,255,255,0.07) 0px, rgba(255,255,255,0.02) 1px, transparent 2px)'
+                    : 'repeating-linear-gradient(90deg, rgba(90,70,45,0.18) 0px, rgba(255,252,245,0.55) 1px, rgba(90,70,45,0.08) 2px)',
+                  boxShadow: bookTheme.isDark ? 'inset -3px 0 6px rgba(0,0,0,0.6)' : 'inset -3px 0 6px rgba(60,40,15,0.14)',
+                }}
+              />
+              <div
+                className="pointer-events-none absolute inset-y-0 right-0 z-10 transition-all duration-300"
+                style={{
+                  width: `${Math.round(2 + (1 - progress) * 10)}px`,
+                  background: bookTheme.isDark
+                    ? 'repeating-linear-gradient(90deg, transparent 0px, rgba(255,255,255,0.02) 1px, rgba(255,255,255,0.07) 2px)'
+                    : 'repeating-linear-gradient(90deg, rgba(90,70,45,0.08) 0px, rgba(255,252,245,0.55) 1px, rgba(90,70,45,0.18) 2px)',
+                  boxShadow: bookTheme.isDark ? 'inset 3px 0 6px rgba(0,0,0,0.6)' : 'inset 3px 0 6px rgba(60,40,15,0.14)',
+                }}
+              />
+            </>
+          )}
+
+          {/* Physical Crimson Silk Ribbon Bookmark */}
+          {isCurrentBookmarked && (
+            <button
+              onClick={handleQuickBookmark}
+              title="Bookmarked! Click to remove ribbon (B)"
+              className="silk-ribbon fixed top-0 right-8 z-40 cursor-pointer border-0 hover:translate-y-1"
+              aria-label="Remove bookmark ribbon"
+            />
           )}
 
           {/* Reading Ruler Focus Line */}
@@ -1172,6 +1240,36 @@ export const ReaderWorkspace: React.FC<Props> = ({
                         type="checkbox"
                         checked={settings.fullWidth}
                         onChange={(e) => onUpdateSettings({ fullWidth: e.target.checked })}
+                        className="accent-[var(--accent)]"
+                      />
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-between rounded-lg p-2" style={{ background: 'var(--bg-surface)' }}>
+                      <span>Reading Lamp Glow</span>
+                      <input
+                        type="checkbox"
+                        checked={settings.lampVignette}
+                        onChange={(e) => onUpdateSettings({ lampVignette: e.target.checked })}
+                        className="accent-[var(--accent)]"
+                      />
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-between rounded-lg p-2" style={{ background: 'var(--bg-surface)' }}>
+                      <span>Stacked Page Edges</span>
+                      <input
+                        type="checkbox"
+                        checked={settings.pageEdges}
+                        onChange={(e) => onUpdateSettings({ pageEdges: e.target.checked })}
+                        className="accent-[var(--accent)]"
+                      />
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-between rounded-lg p-2" style={{ background: 'var(--bg-surface)' }}>
+                      <span>Paper-Turn Sound</span>
+                      <input
+                        type="checkbox"
+                        checked={settings.paperSound}
+                        onChange={(e) => {
+                          onUpdateSettings({ paperSound: e.target.checked })
+                          if (e.target.checked) playPaperRustle(0.08)
+                        }}
                         className="accent-[var(--accent)]"
                       />
                     </label>

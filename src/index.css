@@ -146,3 +146,69 @@ foliate-view::part(filter) {
   cursor: text;
 }
 
+/* v3.0.0 Real Book procedural paper textures (0% idle CPU) */
+.paper-texture-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+}
+
+.paper-texture-laid {
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(90, 68, 42, 0.032) 0px,
+      rgba(90, 68, 42, 0.032) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(90, 68, 42, 0.025) 0px,
+      rgba(90, 68, 42, 0.025) 1px,
+      transparent 1px,
+      transparent 28px
+    );
+}
+
+.paper-texture-washi {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='w'%3E%3CfeTurbulence type='turbulence' baseFrequency='0.03 0.25' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23w)' opacity='0.055'/%3E%3C/svg%3E");
+}
+
+.paper-texture-speckle {
+  background-image:
+    radial-gradient(rgba(78, 59, 36, 0.08) 0.7px, transparent 0.7px),
+    radial-gradient(rgba(110, 88, 58, 0.06) 0.6px, transparent 0.6px);
+  background-size: 26px 26px, 19px 19px;
+  background-position: 0 0, 11px 7px;
+}
+
+/* Physical Crimson Silk Ribbon Bookmark */
+.silk-ribbon {
+  width: 24px;
+  height: 76px;
+  background: linear-gradient(90deg, #7f1d1d 0%, #b91c1c 38%, #dc2626 52%, #991b1b 100%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+  box-shadow: 2px 4px 10px rgba(0, 0, 0, 0.35);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Cozy Bookshelf Ledge under book rows */
+.shelf-card-ledge {
+  position: relative;
+}
+
+.shelf-card-ledge::after {
+  content: "";
+  position: absolute;
+  left: -10px;
+  right: -10px;
+  bottom: 58px;
+  height: 8px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(0, 0, 0, 0.28) 100%);
+  box-shadow: 0 6px 12px -4px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 0;
+}
+
+

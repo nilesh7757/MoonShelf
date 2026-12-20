@@ -904,10 +904,10 @@ export function App() {
               {filteredBooks.map((book) => {
                 const isSelected = selectedIds.has(book.id)
                 return (
-                <div key={book.id} className="group relative flex flex-col">
+                <div key={book.id} className="shelf-card-ledge group relative flex flex-col">
                   <button
                     onClick={() => (selectMode ? toggleSelect(book.id) : openBook(book))}
-                    className={`relative w-full cursor-pointer rounded-lg transition duration-200 hover:-translate-y-1.5 ${
+                    className={`relative z-10 w-full cursor-pointer rounded-lg transition duration-200 hover:-translate-y-1.5 ${
                       selectMode && isSelected ? 'ring-3 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-app)]' : ''
                     }`}
                   >
