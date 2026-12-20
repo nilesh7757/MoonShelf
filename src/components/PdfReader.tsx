@@ -8,7 +8,7 @@ import { HIGHLIGHT_COLORS, resolveBookTheme } from '../themes'
 export interface PdfReaderHandle {
   prev: () => void
   next: () => void
-  goToPage: (page: number) => void
+  goToPage: (page: number, yRatio?: number) => void
   goToFraction: (fraction: number) => void
   getCurrentPage: () => number
   search: (query: string) => Promise<SearchHit[]>
@@ -62,6 +62,7 @@ interface PdfPageCanvasProps {
   doc: pdfjsLib.PDFDocumentProxy
   pageNum: number
   zoom: number
+  baseSize: { w: number; h: number }
   filter: string
   isDarkFilter: boolean
   isNear: boolean
@@ -73,13 +74,18 @@ interface PdfPageCanvasProps {
 }
 
 const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
-  ({ doc, pageNum, zoom, filter, isDarkFilter, isNear, fullWidth, pageHighlights, onMountRef, onSelection, onNavigateDest }) => {
+  ({ doc, pageNum, zoom, baseSize, filter, isDarkFilter, isNear, fullWidth, pageHighlights, onMountRef, onSelection, onNavigateDest }) => {
     const wrapperRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const textLayerRef = useRef<HTMLDivElement>(null)
-    const [size, setSize] = useState({ w: Math.round(620 * zoom), h: Math.round(800 * zoom) })
+    const [size, setSize] = useState({ w: Math.round(baseSize.w * zoom), h: Math.round(baseSize.h * zoom) })
     const [rendered, setRendered] = useState(false)
     const [links, setLinks] = useState<PdfLinkOverlayItem[]>([])
+
+    // Keep placeholder size exact whenever zoom changes
+    useEffect(() => {
+      setSize({ w: Math.round(baseSize.w * zoom), h: Math.round(baseSize.h * zoom) })
+    }, [baseSize.w, baseSize.h, zoom])
 
     useEffect(() => {
       onMountRef(pageNum, wrapperRef.current)
@@ -340,16 +346,17 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
     const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map())
     const restoredRef = useRef(false)
     const [fitZoom, setFitZoom] = useState(settings.pdfZoom)
+    const [baseSize, setBaseSize] = useState({ w: 595, h: 842 })
 
     // True edge-to-edge Fit Width using ResizeObserver — NO artificial 250% cap!
     useEffect(() => {
-      if (!settings.fullWidth || !doc) return
+      if (!doc) return
       let cancelled = false
-      let baseWidth = 612
+      let baseWidth = 595
 
       const updateZoom = () => {
         const el = scrollRef.current
-        if (!el || cancelled) return
+        if (!el || cancelled || !settings.fullWidth) return
         // Leave only tiny scrollbar breathing room so PDF fills the entire width
         const avail = Math.max(300, el.clientWidth - 2)
         const next = Math.max(0.4, Math.min(6.0, avail / baseWidth))
@@ -359,7 +366,10 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
       doc
         .getPage(1)
         .then((page) => {
-          baseWidth = page.getViewport({ scale: 1 }).width || 612
+          if (cancelled) return
+          const vp1 = page.getViewport({ scale: 1 })
+          baseWidth = vp1.width || 595
+          setBaseSize({ w: vp1.width || 595, h: vp1.height || 842 })
           updateZoom()
         })
         .catch(() => {})
@@ -392,19 +402,28 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
       return map
     }, [highlights])
 
-    const scrollToPage = (p: number, smooth = true) => {
+    const scrollToPage = (p: number, smooth = true, yRatio = 0) => {
       const target = Math.max(1, Math.min(totalPages || 1, p))
+      const clampedY = Math.max(0, Math.min(0.98, yRatio))
       setPageNum(target)
       setNearSet((prev) => {
         const next = new Set(prev)
-        for (let i = Math.max(1, target - 2); i <= Math.min(totalPages || 1, target + 2); i++) {
+        for (let i = Math.max(1, target - 1); i <= Math.min(totalPages || 1, target + 2); i++) {
           next.add(i)
         }
         return next
       })
-      requestAnimationFrame(() => {
+      const performScroll = (behavior: ScrollBehavior) => {
         const el = pageRefs.current.get(target)
-        el?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
+        const scroller = scrollRef.current
+        if (!el || !scroller) return
+        const top = el.offsetTop + el.offsetHeight * clampedY - 14
+        scroller.scrollTo({ top: Math.max(0, top), behavior })
+      }
+      requestAnimationFrame(() => {
+        performScroll(smooth ? 'smooth' : 'auto')
+        // Re-lock once cleanly after page finishes rendering so position is exact
+        window.setTimeout(() => performScroll('auto'), 160)
       })
     }
 
@@ -417,7 +436,7 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
         const el = scrollRef.current
         if (el) el.scrollBy({ top: el.clientHeight * 0.85, behavior: 'smooth' })
       },
-      goToPage: (p) => scrollToPage(p, true),
+      goToPage: (p, yRatio = 0) => scrollToPage(p, false, yRatio),
       goToFraction: (fraction) => {
         const p = Math.max(1, Math.min(totalPages || 1, Math.round(fraction * (totalPages || 1))))
         scrollToPage(p, true)
@@ -505,7 +524,19 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
                           const idx = await pdf.getPageIndex(
                             resolved[0] as Parameters<typeof pdf.getPageIndex>[0]
                           )
-                          if (typeof idx === 'number') href = `pdfpage:${idx + 1}`
+                          if (typeof idx === 'number') {
+                            let yRatio = 0
+                            // Compute exact vertical destination offset from XYZ / FitH coordinates
+                            const destType = (resolved[1] as { name?: string } | undefined)?.name
+                            const rawY =
+                              destType === 'XYZ' ? resolved[3] : destType === 'FitH' || destType === 'FitBH' ? resolved[2] : null
+                            if (typeof rawY === 'number') {
+                              const targetPage = await pdf.getPage(idx + 1)
+                              const vp1 = targetPage.getViewport({ scale: 1 })
+                              yRatio = Math.max(0, Math.min(0.95, (vp1.height - rawY) / (vp1.height || 842)))
+                            }
+                            href = `pdfpage:${idx + 1}:${yRatio.toFixed(4)}`
+                          }
                         }
                       } catch {
                         // ignore unresolvable outline item
@@ -606,7 +637,16 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
         if (Array.isArray(resolved) && resolved[0]) {
           const pageIndex = await doc.getPageIndex(resolved[0] as Parameters<typeof doc.getPageIndex>[0])
           if (typeof pageIndex === 'number') {
-            scrollToPage(pageIndex + 1, true)
+            let yRatio = 0
+            const destType = (resolved[1] as { name?: string } | undefined)?.name
+            const rawY =
+              destType === 'XYZ' ? resolved[3] : destType === 'FitH' || destType === 'FitBH' ? resolved[2] : null
+            if (typeof rawY === 'number') {
+              const targetPage = await doc.getPage(pageIndex + 1)
+              const vp1 = targetPage.getViewport({ scale: 1 })
+              yRatio = Math.max(0, Math.min(0.95, (vp1.height - rawY) / (vp1.height || 842)))
+            }
+            scrollToPage(pageIndex + 1, false, yRatio)
           }
         }
       } catch {
@@ -686,6 +726,7 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
                 doc={doc}
                 pageNum={p}
                 zoom={effectiveZoom}
+                baseSize={baseSize}
                 filter={pdfFilter}
                 isDarkFilter={isDarkFilter}
                 isNear={nearSet.has(p)}

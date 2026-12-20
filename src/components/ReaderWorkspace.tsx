@@ -326,8 +326,10 @@ export const ReaderWorkspace: React.FC<Props> = ({
             if (!item.href) return
             pushJumpSpot()
             if (isPdf && item.href.startsWith('pdfpage:')) {
-              const p = parseInt(item.href.slice(8), 10)
-              if (!Number.isNaN(p)) pdfRef.current?.goToPage(p)
+              const parts = item.href.slice(8).split(':')
+              const p = parseInt(parts[0], 10)
+              const yRatio = parts[1] ? parseFloat(parts[1]) : 0
+              if (!Number.isNaN(p)) pdfRef.current?.goToPage(p, Number.isNaN(yRatio) ? 0 : yRatio)
             } else {
               getActiveRef()?.goTo(item.href)
             }
