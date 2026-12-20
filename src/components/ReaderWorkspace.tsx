@@ -880,12 +880,19 @@ export const ReaderWorkspace: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Feature #7: Back to Previous Spot Jump History Pill */}
+        {/* Feature #7: Back to Previous Spot Jump History Pill (auto-hides — appears on bottom edge hover) */}
         {jumpStack.length > 0 && (
           <button
             onClick={handleJumpBack}
-            className="fixed bottom-12 left-5 z-40 flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-3.5 py-2 text-xs font-medium text-white shadow-2xl backdrop-blur-lg transition hover:bg-black/90"
-            title="Return to your previous reading position"
+            onMouseEnter={() => setPeekBottom(true)}
+            onMouseLeave={() => { if (panel === 'none') setPeekBottom(false) }}
+            className="fixed bottom-12 left-5 z-50 flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-black/80 px-3.5 py-2 text-xs font-medium text-white shadow-2xl backdrop-blur-lg transition-all duration-200 hover:bg-black/95"
+            style={{
+              opacity: peekBottom || panel !== 'none' ? 1 : 0,
+              transform: peekBottom || panel !== 'none' ? 'translateY(0)' : 'translateY(16px)',
+              pointerEvents: peekBottom || panel !== 'none' ? 'auto' : 'none',
+            }}
+            title="Return to your previous reading position (Alt+← / Backspace)"
           >
             <Undo2 size={14} />
             Back to {jumpStack[jumpStack.length - 1].label}
