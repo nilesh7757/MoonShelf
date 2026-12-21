@@ -26,8 +26,9 @@ interface Props {
   buffer: ArrayBuffer
   settings: ReaderSettings
   highlights: HighlightRecord[]
+  areaSelectMode?: boolean
   onRelocate: (payload: { locator: string; progress: number; currentPage: number; totalPages: number }) => void
-  onSelection: (sel: { text: string; locator: string; rect: DOMRect }) => void
+  onSelection: (sel: { text: string; locator: string; rect: DOMRect; type?: 'text' | 'area'; imageDataUrl?: string }) => void
   onTocLoaded?: (toc: TocItem[]) => void
 }
 
@@ -67,20 +68,23 @@ interface PdfPageCanvasProps {
   isDarkFilter: boolean
   isNear: boolean
   fullWidth: boolean
-  pageHighlights: { id: string; color: HighlightRecord['color']; rects: PdfHighlightRect[]; note?: string }[]
+  areaSelectMode: boolean
+  pageHighlights: { id: string; color: HighlightRecord['color']; rects: PdfHighlightRect[]; note?: string; type?: 'text' | 'area' }[]
   onMountRef: (pageNum: number, el: HTMLDivElement | null) => void
-  onSelection: (sel: { text: string; locator: string; rect: DOMRect }) => void
+  onSelection: (sel: { text: string; locator: string; rect: DOMRect; type?: 'text' | 'area'; imageDataUrl?: string }) => void
   onNavigateDest: (dest: string | unknown[]) => void
 }
 
 const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
-  ({ doc, pageNum, zoom, baseSize, filter, isDarkFilter, isNear, fullWidth, pageHighlights, onMountRef, onSelection, onNavigateDest }) => {
+  ({ doc, pageNum, zoom, baseSize, filter, isDarkFilter, isNear, fullWidth, areaSelectMode, pageHighlights, onMountRef, onSelection, onNavigateDest }) => {
     const wrapperRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const textLayerRef = useRef<HTMLDivElement>(null)
     const [size, setSize] = useState({ w: Math.round(baseSize.w * zoom), h: Math.round(baseSize.h * zoom) })
     const [rendered, setRendered] = useState(false)
     const [links, setLinks] = useState<PdfLinkOverlayItem[]>([])
+    const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null)
+    const [dragRect, setDragRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
 
     // Keep placeholder size exact whenever zoom changes
     useEffect(() => {
@@ -200,6 +204,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
     }, [doc, pageNum, zoom, isNear])
 
     const handleMouseUp = () => {
+      if (areaSelectMode) return
       // Wait a tick so selection finalizes cleanly
       window.setTimeout(() => {
         const sel = window.getSelection()
@@ -259,7 +264,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
           }}
         />
 
-        {/* Persistent Multi-Color Highlights Overlay */}
+        {/* Persistent Multi-Color Highlights & Area Snapshot Boxes */}
         {pageHighlights.length > 0 && (
           <div className="pointer-events-none absolute inset-0 z-[2]">
             {pageHighlights.map((hl) =>
@@ -267,21 +272,129 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
                 <div
                   key={`${hl.id}_${i}`}
                   title={hl.note || undefined}
-                  style={{
-                    position: 'absolute',
-                    left: `${r.x * 100}%`,
-                    top: `${r.y * 100}%`,
-                    width: `${r.w * 100}%`,
-                    height: `${r.h * 100}%`,
-                    background: isDarkFilter
-                      ? HIGHLIGHT_COLORS[hl.color]?.bg.replace(/0\.\d+\)$/, '0.45)')
-                      : HIGHLIGHT_COLORS[hl.color]?.bg || HIGHLIGHT_COLORS.amber.bg,
-                    borderBottom: `2px solid ${HIGHLIGHT_COLORS[hl.color]?.stroke || '#f59e0b'}`,
-                    borderRadius: '2px',
-                    mixBlendMode: isDarkFilter ? 'normal' : 'multiply',
-                  }}
+                  style={
+                    hl.type === 'area'
+                      ? {
+                          position: 'absolute',
+                          left: `${r.x * 100}%`,
+                          top: `${r.y * 100}%`,
+                          width: `${r.w * 100}%`,
+                          height: `${r.h * 100}%`,
+                          background: isDarkFilter ? 'rgba(255,255,255,0.06)' : HIGHLIGHT_COLORS[hl.color]?.bg.replace(/0\.\d+\)$/, '0.16)'),
+                          border: `2px solid ${HIGHLIGHT_COLORS[hl.color]?.stroke || '#f59e0b'}`,
+                          borderRadius: '4px',
+                        }
+                      : {
+                          position: 'absolute',
+                          left: `${r.x * 100}%`,
+                          top: `${r.y * 100}%`,
+                          width: `${r.w * 100}%`,
+                          height: `${r.h * 100}%`,
+                          background: isDarkFilter
+                            ? HIGHLIGHT_COLORS[hl.color]?.bg.replace(/0\.\d+\)$/, '0.45)')
+                            : HIGHLIGHT_COLORS[hl.color]?.bg || HIGHLIGHT_COLORS.amber.bg,
+                          borderBottom: `2px solid ${HIGHLIGHT_COLORS[hl.color]?.stroke || '#f59e0b'}`,
+                          borderRadius: '2px',
+                          mixBlendMode: isDarkFilter ? 'normal' : 'multiply',
+                        }
+                  }
                 />
               ))
+            )}
+          </div>
+        )}
+
+        {/* Area / Region Snapshot Drag Overlay (crosshair box capture directly from PDF canvas!) */}
+        {areaSelectMode && (
+          <div
+            className="absolute inset-0 z-[6] cursor-crosshair select-none"
+            onMouseDown={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              const box = wrapperRef.current?.getBoundingClientRect()
+              if (!box) return
+              const x = e.clientX - box.left
+              const y = e.clientY - box.top
+              setDragStart({ x, y })
+              setDragRect({ x, y, w: 0, h: 0 })
+            }}
+            onMouseMove={(e) => {
+              if (!dragStart) return
+              const box = wrapperRef.current?.getBoundingClientRect()
+              if (!box) return
+              const cx = Math.max(0, Math.min(box.width, e.clientX - box.left))
+              const cy = Math.max(0, Math.min(box.height, e.clientY - box.top))
+              setDragRect({
+                x: Math.min(dragStart.x, cx),
+                y: Math.min(dragStart.y, cy),
+                w: Math.abs(cx - dragStart.x),
+                h: Math.abs(cy - dragStart.y),
+              })
+            }}
+            onMouseUp={(e) => {
+              e.stopPropagation()
+              const finalRect = dragRect
+              setDragStart(null)
+              setDragRect(null)
+              const wrapper = wrapperRef.current
+              const srcCanvas = canvasRef.current
+              if (!finalRect || !wrapper || !srcCanvas || finalRect.w < 12 || finalRect.h < 12) return
+
+              const box = wrapper.getBoundingClientRect()
+              const scaleX = srcCanvas.width / box.width
+              const scaleY = srcCanvas.height / box.height
+
+              // Direct high-DPI offscreen canvas crop (instant, zero html2canvas!)
+              const crop = document.createElement('canvas')
+              const sx = Math.max(0, Math.floor(finalRect.x * scaleX))
+              const sy = Math.max(0, Math.floor(finalRect.y * scaleY))
+              const sw = Math.max(1, Math.min(srcCanvas.width - sx, Math.floor(finalRect.w * scaleX)))
+              const sh = Math.max(1, Math.min(srcCanvas.height - sy, Math.floor(finalRect.h * scaleY)))
+              const outScale = Math.min(1, 1100 / sw)
+              crop.width = Math.max(1, Math.round(sw * outScale))
+              crop.height = Math.max(1, Math.round(sh * outScale))
+              const cctx = crop.getContext('2d')
+              let imageDataUrl: string | undefined
+              if (cctx) {
+                cctx.fillStyle = '#ffffff'
+                cctx.fillRect(0, 0, crop.width, crop.height)
+                cctx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, crop.width, crop.height)
+                imageDataUrl = crop.toDataURL('image/webp', 0.86)
+              }
+
+              const normRect: PdfHighlightRect = {
+                x: Math.max(0, Math.min(1, +(finalRect.x / box.width).toFixed(5))),
+                y: Math.max(0, Math.min(1, +(finalRect.y / box.height).toFixed(5))),
+                w: Math.max(0, Math.min(1, +(finalRect.w / box.width).toFixed(5))),
+                h: Math.max(0, Math.min(1, +(finalRect.h / box.height).toFixed(5))),
+              }
+
+              onSelection({
+                text: `Snapshot — Page ${pageNum}`,
+                locator: `pdf:${pageNum}:${JSON.stringify([normRect])}`,
+                rect: new DOMRect(box.left + finalRect.x, box.top + finalRect.y, finalRect.w, finalRect.h),
+                type: 'area',
+                imageDataUrl,
+              })
+            }}
+            onMouseLeave={() => {
+              setDragStart(null)
+              setDragRect(null)
+            }}
+          >
+            {dragRect && dragRect.w > 2 && dragRect.h > 2 && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: `${dragRect.x}px`,
+                  top: `${dragRect.y}px`,
+                  width: `${dragRect.w}px`,
+                  height: `${dragRect.h}px`,
+                  border: '2px dashed #6366f1',
+                  background: 'rgba(99, 102, 241, 0.16)',
+                  borderRadius: '4px',
+                }}
+              />
             )}
           </div>
         )}
@@ -335,7 +448,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
 PdfPageCanvas.displayName = 'PdfPageCanvas'
 
 export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
-  ({ book, buffer, settings, highlights, onRelocate, onSelection, onTocLoaded }, ref) => {
+  ({ book, buffer, settings, highlights, areaSelectMode = false, onRelocate, onSelection, onTocLoaded }, ref) => {
     const [doc, setDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null)
     const [pageNum, setPageNum] = useState<number>(Math.max(1, Number(book.locator) || 1))
     const [totalPages, setTotalPages] = useState<number>(book.totalPages || 0)
@@ -347,8 +460,13 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
     const restoredRef = useRef(false)
     const [fitZoom, setFitZoom] = useState(settings.pdfZoom)
     const [baseSize, setBaseSize] = useState({ w: 595, h: 842 })
+    const anchorRef = useRef<{ page: number; yRatio: number }>({
+      page: Math.max(1, Number(book.locator) || 1),
+      yRatio: 0,
+    })
+    const prevZoomRef = useRef(settings.pdfZoom)
 
-    // True edge-to-edge Fit Width using ResizeObserver — NO artificial 250% cap!
+    // True edge-to-edge Fit Width using ResizeObserver — preserves exact reading position!
     useEffect(() => {
       if (!doc) return
       let cancelled = false
@@ -357,7 +475,15 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
       const updateZoom = () => {
         const el = scrollRef.current
         if (!el || cancelled || !settings.fullWidth) return
-        // Leave only tiny scrollbar breathing room so PDF fills the entire width
+        // Snapshot exact current anchor BEFORE zoom changes page heights
+        const curPage = anchorRef.current.page
+        const curNode = pageRefs.current.get(curPage)
+        if (curNode && curNode.offsetHeight > 0) {
+          anchorRef.current = {
+            page: curPage,
+            yRatio: Math.max(0, Math.min(0.98, (el.scrollTop - curNode.offsetTop) / curNode.offsetHeight)),
+          }
+        }
         const avail = Math.max(300, el.clientWidth - 2)
         const next = Math.max(0.4, Math.min(6.0, avail / baseWidth))
         setFitZoom((prev) => (Math.abs(prev - next) > 0.01 ? next : prev))
@@ -386,17 +512,34 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
 
     const effectiveZoom = settings.fullWidth ? fitZoom : settings.pdfZoom
 
+    // Restore exact page + vertical offset immediately whenever zoom changes (resize / fullscreen / drawer)
+    useEffect(() => {
+      if (Math.abs(prevZoomRef.current - effectiveZoom) < 0.005) return
+      prevZoomRef.current = effectiveZoom
+      const anchor = anchorRef.current
+      if (!restoredRef.current) return
+      const restore = () => {
+        const el = scrollRef.current
+        const node = pageRefs.current.get(anchor.page)
+        if (el && node) {
+          el.scrollTo({ top: Math.max(0, node.offsetTop + anchor.yRatio * node.offsetHeight), behavior: 'auto' })
+        }
+      }
+      requestAnimationFrame(restore)
+      window.setTimeout(restore, 90)
+    }, [effectiveZoom])
+
     // Group highlights by PDF page number
     const highlightsByPage = React.useMemo(() => {
       const map = new Map<
         number,
-        { id: string; color: HighlightRecord['color']; rects: PdfHighlightRect[]; note?: string }[]
+        { id: string; color: HighlightRecord['color']; rects: PdfHighlightRect[]; note?: string; type?: 'text' | 'area' }[]
       >()
       for (const hl of highlights) {
         const parsed = parsePdfLocator(hl.locator)
         if (!parsed) continue
         const list = map.get(parsed.page) || []
-        list.push({ id: hl.id, color: hl.color, rects: parsed.rects, note: hl.note })
+        list.push({ id: hl.id, color: hl.color, rects: parsed.rects, note: hl.note, type: hl.type })
         map.set(parsed.page, list)
       }
       return map
@@ -588,6 +731,13 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
           if (node.offsetTop <= probe && p >= active) active = p
         })
         setPageNum((prev) => (prev === active ? prev : active))
+        const activeNode = pageRefs.current.get(active)
+        if (activeNode && activeNode.offsetHeight > 0) {
+          anchorRef.current = {
+            page: active,
+            yRatio: Math.max(0, Math.min(0.98, (el.scrollTop - activeNode.offsetTop) / activeNode.offsetHeight)),
+          }
+        }
 
         const lo = Math.max(1, active - 1)
         const hi = Math.min(totalPages, active + 2)
@@ -731,6 +881,7 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
                 isDarkFilter={isDarkFilter}
                 isNear={nearSet.has(p)}
                 fullWidth={settings.fullWidth}
+                areaSelectMode={areaSelectMode}
                 pageHighlights={highlightsByPage.get(p) || []}
                 onMountRef={mountRef}
                 onSelection={onSelection}

@@ -47,6 +47,8 @@ export interface HighlightRecord {
   note?: string
   color: 'amber' | 'green' | 'blue' | 'pink' | 'purple'
   chapter?: string
+  type?: 'text' | 'area'
+  imageDataUrl?: string
   createdAt: number
 }
 

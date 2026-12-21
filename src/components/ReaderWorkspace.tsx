@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Columns2,
   Copy,
+  Crop,
   Download,
   Highlighter,
   List,
@@ -95,7 +96,11 @@ export const ReaderWorkspace: React.FC<Props> = ({
     text: string
     locator: string
     rect: DOMRect
+    type?: 'text' | 'area'
+    imageDataUrl?: string
   } | null>(null)
+  const [areaSelectMode, setAreaSelectMode] = useState(false)
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null)
   const [noteDraft, setNoteDraft] = useState('')
   const [showNoteInput, setShowNoteInput] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -153,6 +158,8 @@ export const ReaderWorkspace: React.FC<Props> = ({
         onUpdateSettings({ bookThemeId: next.id })
       } else if (e.key === 'b' || e.key === 'B') {
         handleQuickBookmark()
+      } else if (e.key === 'a' || e.key === 'A') {
+        if (isPdf) setAreaSelectMode((prev) => !prev)
       } else if (e.key === 'f' || e.key === 'F') {
         handleFullscreen()
       } else if (e.key === 'w' || e.key === 'W') {
@@ -168,7 +175,9 @@ export const ReaderWorkspace: React.FC<Props> = ({
           handleJumpBack()
         }
       } else if (e.key === 'Escape') {
-        if (selection) setSelection(null)
+        if (lightboxImage) setLightboxImage(null)
+        else if (selection) setSelection(null)
+        else if (areaSelectMode) setAreaSelectMode(false)
         else if (splitPickerOpen) setSplitPickerOpen(false)
         else if (panel !== 'none') setPanel('none')
         else if (isFullscreen) handleFullscreen()
@@ -238,6 +247,8 @@ export const ReaderWorkspace: React.FC<Props> = ({
       note: noteDraft.trim() || undefined,
       color,
       chapter: chapter || undefined,
+      type: selection.type || 'text',
+      imageDataUrl: selection.imageDataUrl,
       createdAt: Date.now(),
     })
     try {
@@ -248,6 +259,28 @@ export const ReaderWorkspace: React.FC<Props> = ({
     setSelection(null)
     setNoteDraft('')
     setShowNoteInput(false)
+  }
+
+  const handleCopyDataUrl = async (dataUrl: string) => {
+    try {
+      const res = await fetch(dataUrl)
+      const blob = await res.blob()
+      const pngBlob = blob.type === 'image/png' ? blob : await new Promise<Blob>((resolve) => {
+        const img = new Image()
+        img.onload = () => {
+          const c = document.createElement('canvas')
+          c.width = img.width
+          c.height = img.height
+          c.getContext('2d')?.drawImage(img, 0, 0)
+          c.toBlob((b) => resolve(b || blob), 'image/png')
+        }
+        img.onerror = () => resolve(blob)
+        img.src = dataUrl
+      })
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })])
+    } catch {
+      // ignore clipboard errors
+    }
   }
 
   const runSearch = async () => {
@@ -473,6 +506,18 @@ export const ReaderWorkspace: React.FC<Props> = ({
             </div>
           )}
 
+          {isPdf && (
+            <button
+              onClick={() => setAreaSelectMode((prev) => !prev)}
+              className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
+                areaSelectMode ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''
+              }`}
+              title="Area Snapshot Highlight — drag a box around diagrams or tables (A)"
+            >
+              <Crop size={17} />
+            </button>
+          )}
+
           <button
             onClick={() => setPanel(panel === 'search' ? 'none' : 'search')}
             className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
@@ -575,6 +620,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
               buffer={buffer}
               settings={settings}
               highlights={highlights}
+              areaSelectMode={areaSelectMode}
               onTocLoaded={setToc}
               onSelection={(sel) => {
                 setSelection(sel)
@@ -786,9 +832,15 @@ export const ReaderWorkspace: React.FC<Props> = ({
                 borderColor: 'var(--border-subtle)',
               }}
             >
-              <div className="max-w-xs truncate text-xs italic" style={{ color: 'var(--text-secondary)' }}>
-                “{selection.text}”
-              </div>
+              {selection.imageDataUrl ? (
+                <div className="max-w-xs overflow-hidden rounded-lg border bg-white p-1" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <img src={selection.imageDataUrl} alt="Captured region" className="max-h-36 w-auto rounded object-contain" />
+                </div>
+              ) : (
+                <div className="max-w-xs truncate text-xs italic" style={{ color: 'var(--text-secondary)' }}>
+                  “{selection.text}”
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 {(Object.keys(HIGHLIGHT_COLORS) as HighlightRecord['color'][]).map((c) => (
                   <button
@@ -801,10 +853,14 @@ export const ReaderWorkspace: React.FC<Props> = ({
                 ))}
                 <button
                   onClick={() => {
-                    navigator.clipboard?.writeText(selection.text).catch(() => {})
+                    if (selection.imageDataUrl) {
+                      handleCopyDataUrl(selection.imageDataUrl)
+                    } else {
+                      navigator.clipboard?.writeText(selection.text).catch(() => {})
+                    }
                   }}
                   className="cursor-pointer rounded-lg p-1.5 hover:bg-[var(--bg-hover)]"
-                  title="Copy Text"
+                  title={selection.imageDataUrl ? 'Copy Image to Clipboard' : 'Copy Text'}
                 >
                   <Copy size={13} />
                 </button>
@@ -836,6 +892,52 @@ export const ReaderWorkspace: React.FC<Props> = ({
             </div>
           )}
         </div>
+
+        {/* Area Select Mode Status Banner */}
+        {areaSelectMode && isPdf && (
+          <div className="fixed top-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-indigo-400/40 bg-black/80 px-4 py-1.5 text-xs font-medium text-white shadow-xl backdrop-blur-lg">
+            <Crop size={13} className="text-indigo-400" />
+            <span>Drag a box around any diagram, table, or formula</span>
+            <button
+              onClick={() => setAreaSelectMode(false)}
+              className="ml-1 cursor-pointer rounded bg-white/15 px-1.5 py-0.5 text-[10px] hover:bg-white/25"
+            >
+              Done (Esc)
+            </button>
+          </div>
+        )}
+
+        {/* Snapshot Full-Size Lightbox */}
+        {lightboxImage && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-8 backdrop-blur-md"
+            onClick={() => setLightboxImage(null)}
+          >
+            <div
+              className="relative max-h-full max-w-4xl rounded-2xl border bg-white p-3 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <img src={lightboxImage.url} alt={lightboxImage.title} className="max-h-[80vh] w-auto rounded-lg object-contain" />
+              <div className="mt-2 flex items-center justify-between px-1 text-xs text-neutral-700">
+                <span className="font-medium">{lightboxImage.title}</span>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => handleCopyDataUrl(lightboxImage.url)}
+                    className="cursor-pointer rounded-lg bg-indigo-600 px-3 py-1 font-medium text-white hover:bg-indigo-700"
+                  >
+                    Copy Image
+                  </button>
+                  <button
+                    onClick={() => setLightboxImage(null)}
+                    className="cursor-pointer rounded-lg bg-neutral-200 px-3 py-1 font-medium hover:bg-neutral-300"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Feature #5: Parallel Split-Screen Second Pane */}
         {splitBook && splitBuffer && (
@@ -1123,20 +1225,60 @@ export const ReaderWorkspace: React.FC<Props> = ({
                             }}
                           >
                             <div className="flex items-start justify-between gap-2">
-                              <button
-                                onClick={() => {
-                                  pushJumpSpot()
-                                  if (isPdf && hl.locator.startsWith('pdf:')) {
-                                    const p = parseInt(hl.locator.split(':')[1] || '1', 10)
-                                    if (!Number.isNaN(p)) pdfRef.current?.goToPage(p)
-                                  } else if (hl.locator) {
-                                    getActiveRef()?.goTo(hl.locator)
-                                  }
-                                }}
-                                className="cursor-pointer text-left leading-relaxed hover:text-[var(--accent)]"
-                              >
-                                “{hl.text}”
-                              </button>
+                              {hl.imageDataUrl ? (
+                                <div className="min-w-0 flex-1 space-y-1.5">
+                                  <button
+                                    onClick={() => {
+                                      pushJumpSpot()
+                                      if (isPdf && hl.locator.startsWith('pdf:')) {
+                                        const p = parseInt(hl.locator.split(':')[1] || '1', 10)
+                                        if (!Number.isNaN(p)) pdfRef.current?.goToPage(p)
+                                      }
+                                    }}
+                                    className="block w-full cursor-pointer overflow-hidden rounded-lg border bg-white p-1 transition hover:opacity-90"
+                                    style={{ borderColor: 'var(--border-subtle)' }}
+                                    title="Jump to this snapshot in the PDF"
+                                  >
+                                    <img
+                                      src={hl.imageDataUrl}
+                                      alt={hl.text}
+                                      className="max-h-40 w-full rounded object-contain"
+                                    />
+                                  </button>
+                                  <div className="flex items-center justify-between text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                    <span>{hl.text}</span>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        onClick={() => setLightboxImage({ url: hl.imageDataUrl!, title: hl.text })}
+                                        className="cursor-pointer hover:text-[var(--accent)]"
+                                      >
+                                        Zoom
+                                      </button>
+                                      <button
+                                        onClick={() => handleCopyDataUrl(hl.imageDataUrl!)}
+                                        className="cursor-pointer hover:text-[var(--accent)]"
+                                      >
+                                        Copy
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              ) : (
+                                <button
+                                  onClick={() => {
+                                    pushJumpSpot()
+                                    if (isPdf && hl.locator.startsWith('pdf:')) {
+                                      const p = parseInt(hl.locator.split(':')[1] || '1', 10)
+                                      if (!Number.isNaN(p)) pdfRef.current?.goToPage(p)
+                                    } else if (hl.locator) {
+                                      getActiveRef()?.goTo(hl.locator)
+                                    }
+                                  }}
+                                  className="cursor-pointer text-left leading-relaxed hover:text-[var(--accent)]"
+                                >
+                                  “{hl.text}”
+                                </button>
+                              )}
                               <button
                                 onClick={() => onDeleteHighlight(hl.id)}
                                 className="shrink-0 cursor-pointer opacity-50 hover:text-red-400 hover:opacity-100"

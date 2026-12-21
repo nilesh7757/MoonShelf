@@ -347,6 +347,39 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
     const currentIndexRef = useRef(0)
     const lastRatioRef = useRef(0)
     const restoredRef = useRef(false)
+    const sectionOffsetRef = useRef(0)
+    const resizeLockRef = useRef<number | null>(null)
+
+    // Keep exact reading position anchored across window resize, fullscreen, or drawer open/close
+    useEffect(() => {
+      const el = scrollRef.current
+      if (!el || loading || sections.length === 0) return
+      let lastWidth = el.clientWidth
+
+      const onResize = () => {
+        const nextWidth = el.clientWidth
+        if (Math.abs(nextWidth - lastWidth) < 4) return
+        lastWidth = nextWidth
+        const idx = currentIndexRef.current
+        const frac = sectionOffsetRef.current
+        if (resizeLockRef.current) window.clearTimeout(resizeLockRef.current)
+        resizeLockRef.current = window.setTimeout(() => {
+          const target = sectionRefs.current.get(idx)
+          if (target && scrollRef.current) {
+            const top = target.offsetTop + Math.max(0, Math.min(0.95, frac)) * target.offsetHeight
+            scrollRef.current.scrollTo({ top, behavior: 'auto' })
+          }
+          resizeLockRef.current = null
+        }, 120)
+      }
+
+      const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null
+      ro?.observe(el)
+      return () => {
+        ro?.disconnect()
+        if (resizeLockRef.current) window.clearTimeout(resizeLockRef.current)
+      }
+    }, [loading, sections.length])
 
     const theme = resolveBookTheme(settings)
 
@@ -579,6 +612,13 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
           }
         })
         currentIndexRef.current = activeIdx
+        const activeNode = sectionRefs.current.get(activeIdx)
+        if (activeNode && activeNode.offsetHeight > 0) {
+          sectionOffsetRef.current = Math.max(
+            0,
+            Math.min(1, (el.scrollTop - activeNode.offsetTop) / activeNode.offsetHeight)
+          )
+        }
 
         // Preload nearby chapters ahead and behind seamlessly
         setNearSet((prev) => {
