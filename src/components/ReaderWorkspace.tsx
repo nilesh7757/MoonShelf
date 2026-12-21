@@ -181,7 +181,17 @@ export const ReaderWorkspace: React.FC<Props> = ({
       }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    const onBlur = () => {
+      if (panel === 'none') {
+        setPeekTop(false)
+        setPeekBottom(false)
+      }
+    }
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('blur', onBlur)
+    }
   })
 
   const handleFullscreen = async () => {

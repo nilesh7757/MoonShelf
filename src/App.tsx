@@ -87,6 +87,82 @@ export function App() {
   const [activeHighlights, setActiveHighlights] = useState<HighlightRecord[]>([])
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const dragDepthRef = useRef(0)
+
+  // Bulletproof global drag-and-drop & transient UI cleanup (prevents stuck "Drop books" overlay forever!)
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types || []).includes('Files')
+
+    const resetDrag = () => {
+      dragDepthRef.current = 0
+      setIsDragging(false)
+    }
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      dragDepthRef.current += 1
+      setIsDragging(true)
+    }
+
+    const onDragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      if (!isDragging) setIsDragging(true)
+    }
+
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+      if (dragDepthRef.current === 0 || e.relatedTarget === null) {
+        resetDrag()
+      }
+    }
+
+    const onDrop = () => resetDrag()
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        resetDrag()
+        setMenuBookId(null)
+        setEditingBook(null)
+        setShowNewShelf(false)
+      }
+    }
+
+    window.addEventListener('dragenter', onDragEnter)
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('dragleave', onDragLeave)
+    window.addEventListener('drop', onDrop)
+    window.addEventListener('dragend', resetDrag)
+    window.addEventListener('blur', resetDrag)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter)
+      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('dragleave', onDragLeave)
+      window.removeEventListener('drop', onDrop)
+      window.removeEventListener('dragend', resetDrag)
+      window.removeEventListener('blur', resetDrag)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [isDragging])
+
+  // Flush any pending debounced progress write before window closes
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      if (progressTimerRef.current) {
+        window.clearTimeout(progressTimerRef.current)
+        progressTimerRef.current = null
+      }
+      const patch = pendingProgressRef.current
+      if (patch && activeBook) {
+        db.saveBook({ ...activeBook, ...patch }).catch(() => {})
+      }
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [activeBook])
 
   // Load persisted data on startup
   const reloadLibrary = async () => {
@@ -494,15 +570,10 @@ export function App() {
     <div
       className="relative flex h-full w-full overflow-hidden"
       style={{ background: 'var(--bg-app)', color: 'var(--text-primary)' }}
-      onDragOver={(e) => {
-        e.preventDefault()
-        setIsDragging(true)
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setIsDragging(false)
-      }}
+      onClick={() => { if (menuBookId) setMenuBookId(null) }}
       onDrop={(e) => {
         e.preventDefault()
+        dragDepthRef.current = 0
         setIsDragging(false)
         if (e.dataTransfer.files?.length) handleFilesDropped(e.dataTransfer.files)
       }}

@@ -71,6 +71,7 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
   }) => {
     const wrapperRef = useRef<HTMLDivElement>(null)
     const iframeRef = useRef<HTMLIFrameElement>(null)
+    const roRef = useRef<ResizeObserver | null>(null)
     const [url, setUrl] = useState<string | null>(null)
     const [height, setHeight] = useState<number>(Math.max(420, Math.min(1800, Math.round((section.size || 6000) / 10))))
     const [loaded, setLoaded] = useState(false)
@@ -79,7 +80,11 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
 
     useEffect(() => {
       onMountRef(index, wrapperRef.current)
-      return () => onMountRef(index, null)
+      return () => {
+        onMountRef(index, null)
+        roRef.current?.disconnect()
+        roRef.current = null
+      }
     }, [index, onMountRef])
 
     // Lazy load section URL when close to viewport
@@ -279,10 +284,12 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
         }
       })
 
-      // ResizeObserver for dynamic reflows
+      // ResizeObserver for dynamic reflows (cleaned up on unmount to prevent leaks)
+      roRef.current?.disconnect()
       if (typeof ResizeObserver !== 'undefined' && doc.body) {
         const ro = new ResizeObserver(() => measureHeight())
         ro.observe(doc.body)
+        roRef.current = ro
       }
       setTimeout(measureHeight, 250)
     }
