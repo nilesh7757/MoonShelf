@@ -5,10 +5,11 @@ import type {
   HighlightRecord,
   ReadingSessionRecord,
   ShelfRecord,
+  StudyNoteRecord,
 } from './types'
 
 const DB_NAME = 'moonshelf_local_db'
-const DB_VERSION = 2
+const DB_VERSION = 3
 
 let dbPromise: Promise<IDBDatabase> | null = null
 
@@ -44,6 +45,9 @@ function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains('fonts')) {
         db.createObjectStore('fonts', { keyPath: 'id' })
+      }
+      if (!db.objectStoreNames.contains('notes')) {
+        db.createObjectStore('notes', { keyPath: 'bookId' })
       }
     }
     req.onsuccess = () => resolve(req.result)
@@ -151,6 +155,17 @@ export const db = {
   saveFont: (f: CustomFontRecord) => put('fonts', f),
   deleteFont: (id: string) => remove('fonts', id),
 
+  getStudyNote: async (bookId: string): Promise<StudyNoteRecord | undefined> => {
+    const d = await openDB()
+    return new Promise((resolve) => {
+      const tx = d.transaction('notes', 'readonly')
+      const req = tx.objectStore('notes').get(bookId)
+      req.onsuccess = () => resolve(req.result as StudyNoteRecord | undefined)
+      req.onerror = () => resolve(undefined)
+    })
+  },
+  saveStudyNote: (note: StudyNoteRecord) => put('notes', note),
+
   getSetting: async <T>(key: string, fallback: T): Promise<T> => {
     const d = await openDB()
     return new Promise((resolve) => {
@@ -163,17 +178,18 @@ export const db = {
   setSetting: <T>(key: string, value: T) => put('kv', { key, value }),
 
   exportBackup: async () => {
-    const [books, shelves, bookmarks, highlights, sessions, fonts, kv] = await Promise.all([
+    const [books, shelves, bookmarks, highlights, sessions, fonts, notes, kv] = await Promise.all([
       getAll<BookRecord>('books'),
       getAll<ShelfRecord>('shelves'),
       getAll<BookmarkRecord>('bookmarks'),
       getAll<HighlightRecord>('highlights'),
       getAll<ReadingSessionRecord>('sessions'),
       getAll<CustomFontRecord>('fonts'),
+      getAll<StudyNoteRecord>('notes'),
       getAll<{ key: string; value: unknown }>('kv'),
     ])
     return {
-      version: 2,
+      version: 3,
       exportedAt: new Date().toISOString(),
       books,
       shelves,
@@ -181,6 +197,7 @@ export const db = {
       highlights,
       sessions,
       fonts,
+      notes,
       kv,
     }
   },
@@ -191,6 +208,7 @@ export const db = {
     highlights?: HighlightRecord[]
     sessions?: ReadingSessionRecord[]
     fonts?: CustomFontRecord[]
+    notes?: StudyNoteRecord[]
     kv?: { key: string; value: unknown }[]
   }) => {
     if (Array.isArray(data.books)) for (const b of data.books) await put('books', b)
@@ -199,6 +217,7 @@ export const db = {
     if (Array.isArray(data.highlights)) for (const hl of data.highlights) await put('highlights', hl)
     if (Array.isArray(data.sessions)) for (const ss of data.sessions) await put('sessions', ss)
     if (Array.isArray(data.fonts)) for (const fn of data.fonts) await put('fonts', fn)
+    if (Array.isArray(data.notes)) for (const nt of data.notes) await put('notes', nt)
     if (Array.isArray(data.kv)) for (const kv of data.kv) await put('kv', kv)
   },
 }

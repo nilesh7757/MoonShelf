@@ -32,7 +32,7 @@ app.commandLine.appendSwitch('enable-features', 'UseOzonePlatform')
 app.commandLine.appendSwitch('ozone-platform-hint', 'auto')
 
 const SUPPORTED_EXTENSIONS = new Set([
-  '.epub', '.pdf', '.mobi', '.azw', '.azw3', '.kf8', '.fb2', '.cbz', '.txt', '.md',
+  '.epub', '.pdf', '.mobi', '.azw', '.azw3', '.kf8', '.fb2', '.cbz', '.cbr', '.txt', '.md',
 ])
 
 let mainWindow = null
@@ -96,7 +96,7 @@ ipcMain.handle('dialog:openBooks', async () => {
     filters: [
       {
         name: 'E-Books & Documents',
-        extensions: ['epub', 'pdf', 'mobi', 'azw', 'azw3', 'kf8', 'fb2', 'cbz', 'txt', 'md'],
+        extensions: ['epub', 'pdf', 'mobi', 'azw', 'azw3', 'kf8', 'fb2', 'cbz', 'cbr', 'txt', 'md'],
       },
       { name: 'All Files', extensions: ['*'] },
     ],

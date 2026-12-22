@@ -1,4 +1,4 @@
-export type BookFormat = 'EPUB' | 'PDF' | 'MOBI' | 'AZW3' | 'FB2' | 'CBZ' | 'TXT' | 'MD'
+export type BookFormat = 'EPUB' | 'PDF' | 'MOBI' | 'AZW3' | 'FB2' | 'CBZ' | 'CBR' | 'TXT' | 'MD'
 
 export type ReadingStatus = 'unread' | 'reading' | 'finished'
 
@@ -63,6 +63,13 @@ export interface CustomFontRecord {
   family: string
   dataUrl: string
   createdAt: number
+}
+
+export interface StudyNoteRecord {
+  bookId: string
+  markdown: string
+  excalidrawJson?: string
+  updatedAt: number
 }
 
 export interface SearchHit {

@@ -211,4 +211,40 @@ foliate-view::part(filter) {
   z-index: 0;
 }
 
+/* Crisp Markdown preview styling inside Study Studio */
+.moonshelf-md-preview h1 { font-size: 1.35em; font-weight: 700; margin: 0.7em 0 0.4em; }
+.moonshelf-md-preview h2 { font-size: 1.18em; font-weight: 700; margin: 0.7em 0 0.35em; }
+.moonshelf-md-preview h3 { font-size: 1.05em; font-weight: 600; margin: 0.6em 0 0.3em; color: var(--accent); }
+.moonshelf-md-preview p { margin: 0.45em 0; }
+.moonshelf-md-preview ul, .moonshelf-md-preview ol { margin: 0.4em 0; padding-left: 1.35em; }
+.moonshelf-md-preview ul { list-style: disc; }
+.moonshelf-md-preview ol { list-style: decimal; }
+.moonshelf-md-preview code {
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 0.9em;
+  background: var(--bg-elevated);
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+}
+.moonshelf-md-preview pre {
+  background: var(--bg-elevated);
+  padding: 0.75em;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 0.6em 0;
+}
+.moonshelf-md-preview pre code { background: transparent; padding: 0; }
+.moonshelf-md-preview blockquote {
+  border-left: 3px solid var(--accent);
+  padding-left: 0.75em;
+  margin: 0.5em 0;
+  opacity: 0.85;
+}
+.moonshelf-md-preview table { border-collapse: collapse; width: 100%; margin: 0.6em 0; }
+.moonshelf-md-preview th, .moonshelf-md-preview td {
+  border: 1px solid var(--border-subtle);
+  padding: 0.35em 0.5em;
+}
+
+
 

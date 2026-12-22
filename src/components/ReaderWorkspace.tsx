@@ -13,6 +13,7 @@ import {
   List,
   Maximize2,
   Minimize2,
+  PenTool,
   Play,
   Pause,
   Search,
@@ -39,7 +40,9 @@ import {
 import { FoliateReader, type FoliateReaderHandle, type TocItem } from './FoliateReader'
 import { ContinuousBookReader, type ContinuousReaderHandle } from './ContinuousBookReader'
 import { PdfReader, type PdfReaderHandle } from './PdfReader'
+import { CbrReader, type CbrReaderHandle } from './CbrReader'
 import { TextReader } from './TextReader'
+import { StudyStudioWindow } from './StudyStudioWindow'
 import { formatReadingTime } from '../lib/bookUtils'
 import { playPaperRustle } from '../lib/paperSound'
 
@@ -47,6 +50,7 @@ interface Props {
   book: BookRecord
   buffer: ArrayBuffer
   allBooks: BookRecord[]
+  isDarkApp: boolean
   settings: ReaderSettings
   bookmarks: BookmarkRecord[]
   highlights: HighlightRecord[]
@@ -66,6 +70,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
   book,
   buffer,
   allBooks,
+  isDarkApp,
   settings,
   bookmarks,
   highlights,
@@ -81,6 +86,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
   const foliateRef = useRef<FoliateReaderHandle>(null)
   const continuousRef = useRef<ContinuousReaderHandle>(null)
   const pdfRef = useRef<PdfReaderHandle>(null)
+  const cbrRef = useRef<CbrReaderHandle>(null)
   const [panel, setPanel] = useState<SidePanel>('none')
   const [toc, setToc] = useState<TocItem[]>([])
   const [progress, setProgress] = useState(book.progress)
@@ -100,6 +106,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
     imageDataUrl?: string
   } | null>(null)
   const [areaSelectMode, setAreaSelectMode] = useState(false)
+  const [studyStudioOpen, setStudyStudioOpen] = useState(false)
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null)
   const [noteDraft, setNoteDraft] = useState('')
   const [showNoteInput, setShowNoteInput] = useState(false)
@@ -115,8 +122,9 @@ export const ReaderWorkspace: React.FC<Props> = ({
 
   const bookTheme = resolveBookTheme(settings)
   const isPdf = book.format === 'PDF'
+  const isCbr = book.format === 'CBR'
   const isTxt = book.format === 'TXT' || book.format === 'MD'
-  const isContinuous = !isPdf && !isTxt && settings.flow === 'scrolled'
+  const isContinuous = !isPdf && !isCbr && !isTxt && settings.flow === 'scrolled'
 
   const getActiveRef = () => (isContinuous ? continuousRef.current : foliateRef.current)
 
@@ -148,10 +156,12 @@ export const ReaderWorkspace: React.FC<Props> = ({
       }
       if (e.key === 'ArrowRight' || e.key === 'j') {
         if (settings.paperSound) playPaperRustle(0.06)
-        isPdf ? pdfRef.current?.next() : getActiveRef()?.next()
+        isPdf ? pdfRef.current?.next() : isCbr ? cbrRef.current?.next() : getActiveRef()?.next()
       } else if (e.key === 'ArrowLeft' || e.key === 'k') {
         if (settings.paperSound) playPaperRustle(0.06)
-        isPdf ? pdfRef.current?.prev() : getActiveRef()?.prev()
+        isPdf ? pdfRef.current?.prev() : isCbr ? cbrRef.current?.prev() : getActiveRef()?.prev()
+      } else if (e.key === 'n' || e.key === 'N') {
+        setStudyStudioOpen((prev) => !prev)
       } else if (e.key === 't' || e.key === 'T') {
         const idx = BOOK_THEMES.findIndex((t) => t.id === settings.bookThemeId)
         const next = BOOK_THEMES[(idx + 1) % BOOK_THEMES.length]
@@ -178,6 +188,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
         if (lightboxImage) setLightboxImage(null)
         else if (selection) setSelection(null)
         else if (areaSelectMode) setAreaSelectMode(false)
+        else if (studyStudioOpen) setStudyStudioOpen(false)
         else if (splitPickerOpen) setSplitPickerOpen(false)
         else if (panel !== 'none') setPanel('none')
         else if (isFullscreen) handleFullscreen()
@@ -542,7 +553,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
             {settings.autoScrollSpeed > 0 ? <Pause size={17} /> : <Play size={17} />}
           </button>
 
-          {!isTxt && (
+          {!isTxt && !isCbr && (
             <button
               onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}
               className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
@@ -562,6 +573,16 @@ export const ReaderWorkspace: React.FC<Props> = ({
             title="Bookmarks & Highlights"
           >
             <Highlighter size={17} />
+          </button>
+
+          <button
+            onClick={() => setStudyStudioOpen((prev) => !prev)}
+            className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
+              studyStudioOpen ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''
+            }`}
+            title="Study Studio — Floating Markdown & Excalidraw Notes (N)"
+          >
+            <PenTool size={17} />
           </button>
 
           <button
@@ -626,6 +647,27 @@ export const ReaderWorkspace: React.FC<Props> = ({
                 setSelection(sel)
                 setShowNoteInput(false)
               }}
+              onRelocate={(p) => {
+                setCurrentLocator(p.locator)
+                setProgress(p.progress)
+                setCurrentPage(p.currentPage)
+                setTotalPages(p.totalPages)
+                onUpdateBookProgress({
+                  locator: p.locator,
+                  progress: p.progress,
+                  currentPage: p.currentPage,
+                  totalPages: p.totalPages,
+                  status: p.progress >= 0.99 ? 'finished' : 'reading',
+                })
+              }}
+            />
+          ) : isCbr ? (
+            <CbrReader
+              ref={cbrRef}
+              book={book}
+              buffer={buffer}
+              settings={settings}
+              onCoverExtracted={(coverDataUrl) => onUpdateBookProgress({ coverDataUrl })}
               onRelocate={(p) => {
                 setCurrentLocator(p.locator)
                 setProgress(p.progress)
@@ -937,6 +979,16 @@ export const ReaderWorkspace: React.FC<Props> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* Floating Draggable & Resizable Study Studio (Markdown + Excalidraw) */}
+        {studyStudioOpen && (
+          <StudyStudioWindow
+            book={book}
+            currentLabel={isPdf || isCbr ? `Page ${currentPage}` : chapter || `${Math.round(progress * 100)}%`}
+            isDarkApp={isDarkApp}
+            onClose={() => setStudyStudioOpen(false)}
+          />
         )}
 
         {/* Feature #5: Parallel Split-Screen Second Pane */}
@@ -1491,6 +1543,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
               const frac = Number(e.target.value) / 1000
               setProgress(frac)
               if (isPdf) pdfRef.current?.goToFraction(frac)
+              else if (isCbr) cbrRef.current?.goToFraction(frac)
               else if (isContinuous) continuousRef.current?.goToFraction(frac)
             }}
             aria-label="Whole-book progress scrubber"

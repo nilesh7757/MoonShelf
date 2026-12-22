@@ -38,6 +38,7 @@
     { "ext": "mobi", "name": "MOBI e-book", "mimeType": "application/x-mobipocket-ebook" },
     { "ext": "azw3", "name": "Kindle AZW3 e-book", "mimeType": "application/vnd.amazon.ebook" },
     { "ext": "fb2", "name": "FictionBook 2", "mimeType": "application/x-fictionbook+xml" },
-    { "ext": "cbz", "name": "Comic Book ZIP", "mimeType": "application/vnd.comicbook+zip" }
+    { "ext": "cbz", "name": "Comic Book ZIP", "mimeType": "application/vnd.comicbook+zip" },
+    { "ext": "cbr", "name": "Comic Book RAR", "mimeType": "application/vnd.comicbook-rar" }
   ]
 }

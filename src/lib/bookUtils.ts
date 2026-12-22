@@ -12,6 +12,7 @@ export function detectFormat(fileName: string): BookFormat | null {
   if (lower.endsWith('.azw3') || lower.endsWith('.azw') || lower.endsWith('.kf8')) return 'AZW3'
   if (lower.endsWith('.fb2') || lower.endsWith('.fb2.zip')) return 'FB2'
   if (lower.endsWith('.cbz')) return 'CBZ'
+  if (lower.endsWith('.cbr')) return 'CBR'
   if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'MD'
   if (lower.endsWith('.txt')) return 'TXT'
   return null
@@ -19,7 +20,7 @@ export function detectFormat(fileName: string): BookFormat | null {
 
 export function cleanFileName(fileName: string): string {
   return fileName
-    .replace(/\.(epub|pdf|mobi|azw3|azw|kf8|prc|fb2\.zip|fb2|cbz|txt|md|markdown)$/i, '')
+    .replace(/\.(epub|pdf|mobi|azw3|azw|kf8|prc|fb2\.zip|fb2|cbz|cbr|txt|md|markdown)$/i, '')
     .replace(/[_]+/g, ' ')
     .trim()
 }
@@ -162,6 +163,8 @@ export async function createBookFromBuffer(
       author = meta.author
       coverDataUrl = meta.coverDataUrl
       totalPages = meta.totalPages
+    } else if (format === 'CBR') {
+      // Cover extracted lazily inside CbrReader on first open (or fallback gradient cover)
     } else if (format !== 'TXT' && format !== 'MD') {
       const file = new File([buf], fileName)
       const meta = await extractFoliateMeta(file, fallbackTitle)

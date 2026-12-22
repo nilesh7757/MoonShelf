@@ -55,7 +55,7 @@ type NavFilter =
   | { type: 'stats' }
   | { type: 'shelf'; shelfId: string }
 
-const FORMAT_FILTERS: (BookFormat | 'ALL')[] = ['ALL', 'EPUB', 'PDF', 'MOBI', 'AZW3', 'FB2', 'CBZ', 'TXT', 'MD']
+const FORMAT_FILTERS: (BookFormat | 'ALL')[] = ['ALL', 'EPUB', 'PDF', 'MOBI', 'AZW3', 'FB2', 'CBZ', 'CBR', 'TXT', 'MD']
 
 export function App() {
   const [books, setBooks] = useState<BookRecord[]>([])
@@ -532,6 +532,7 @@ export function App() {
         book={activeBook}
         buffer={activeBuffer}
         allBooks={books}
+        isDarkApp={APP_THEMES.find((t) => t.id === appTheme)?.isDark ?? true}
         settings={readerSettings}
         bookmarks={activeBookmarks}
         highlights={activeHighlights}
@@ -582,7 +583,7 @@ export function App() {
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".epub,.pdf,.mobi,.azw,.azw3,.kf8,.fb2,.cbz,.txt,.md"
+        accept=".epub,.pdf,.mobi,.azw,.azw3,.kf8,.fb2,.cbz,.cbr,.txt,.md"
         className="hidden"
         onChange={(e) => {
           if (e.target.files) handleFilesDropped(e.target.files)
