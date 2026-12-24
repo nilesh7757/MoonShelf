@@ -16,10 +16,13 @@ import {
   PenTool,
   Play,
   Pause,
+  Quote,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Trash2,
   Undo2,
+  Upload,
   X,
   ZoomIn,
   ZoomOut,
@@ -27,6 +30,7 @@ import {
 import type {
   BookRecord,
   BookmarkRecord,
+  CustomFontRecord,
   HighlightRecord,
   ReaderSettings,
   SearchHit,
@@ -34,6 +38,7 @@ import type {
 import { db } from '../db'
 import {
   BOOK_THEMES,
+  FONT_OPTIONS,
   HIGHLIGHT_COLORS,
   resolveBookTheme,
 } from '../themes'
@@ -54,6 +59,7 @@ interface Props {
   settings: ReaderSettings
   bookmarks: BookmarkRecord[]
   highlights: HighlightRecord[]
+  customFonts: CustomFontRecord[]
   onBack: () => void
   onUpdateSettings: (patch: Partial<ReaderSettings>) => void
   onUpdateBookProgress: (patch: Partial<BookRecord>) => void
@@ -61,6 +67,7 @@ interface Props {
   onDeleteBookmark: (id: string) => void
   onAddHighlight: (hl: HighlightRecord) => void
   onDeleteHighlight: (id: string) => void
+  onAddCustomFont: (font: CustomFontRecord) => void
   onLoadBookBuffer: (book: BookRecord) => Promise<ArrayBuffer | null>
 }
 
@@ -74,6 +81,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
   settings,
   bookmarks,
   highlights,
+  customFonts,
   onBack,
   onUpdateSettings,
   onUpdateBookProgress,
@@ -81,6 +89,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
   onDeleteBookmark,
   onAddHighlight,
   onDeleteHighlight,
+  onAddCustomFont,
   onLoadBookBuffer,
 }) => {
   const foliateRef = useRef<FoliateReaderHandle>(null)
@@ -119,6 +128,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
   const [splitBook, setSplitBook] = useState<BookRecord | null>(null)
   const [splitBuffer, setSplitBuffer] = useState<ArrayBuffer | null>(null)
   const sessionSecondsRef = useRef(0)
+  const fontInputRef = useRef<HTMLInputElement>(null)
 
   const bookTheme = resolveBookTheme(settings)
   const isPdf = book.format === 'PDF'
@@ -168,6 +178,14 @@ export const ReaderWorkspace: React.FC<Props> = ({
         onUpdateSettings({ bookThemeId: next.id })
       } else if (e.key === 'b' || e.key === 'B') {
         handleQuickBookmark()
+      } else if (e.key === '=' || e.key === '+') {
+        if (!isPdf && !isCbr) {
+          onUpdateSettings({ fontSize: Math.min(34, settings.fontSize + 1) })
+        }
+      } else if (e.key === '-') {
+        if (!isPdf && !isCbr) {
+          onUpdateSettings({ fontSize: Math.max(12, settings.fontSize - 1) })
+        }
       } else if (e.key === 'a' || e.key === 'A') {
         if (isPdf) setAreaSelectMode((prev) => !prev)
       } else if (e.key === 'f' || e.key === 'F') {
@@ -331,6 +349,92 @@ export const ReaderWorkspace: React.FC<Props> = ({
     } else if (isContinuous) {
       continuousRef.current?.goToFraction(last.progress)
     }
+  }
+
+  const handleUploadFont = (file: File) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '')
+      if (!dataUrl) return
+      const cleanName = file.name.replace(/\.(ttf|otf|woff2?)$/i, '').replace(/[_-]+/g, ' ').trim()
+      const family = `CustomFont_${Date.now()}`
+      const rec: CustomFontRecord = {
+        id: family,
+        name: cleanName || 'Custom Font',
+        family,
+        dataUrl,
+        createdAt: Date.now(),
+      }
+      onAddCustomFont(rec)
+      onUpdateSettings({ fontFamily: `"${family}", Georgia, serif` })
+    }
+    reader.readAsDataURL(file)
+  }
+
+  // Moon+ Reader Quote Card PNG generator
+  const handleQuoteCard = async (quoteText: string) => {
+    const canvas = document.createElement('canvas')
+    const w = 1080
+    const h = 1080
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    ctx.fillStyle = bookTheme.bg
+    ctx.fillRect(0, 0, w, h)
+
+    // Subtle decorative border
+    ctx.strokeStyle = bookTheme.accent
+    ctx.globalAlpha = 0.35
+    ctx.lineWidth = 4
+    ctx.strokeRect(48, 48, w - 96, h - 96)
+    ctx.globalAlpha = 1
+
+    // Quote mark
+    ctx.fillStyle = bookTheme.accent
+    ctx.font = 'bold 120px Georgia, serif'
+    ctx.fillText('“', 96, 190)
+
+    // Word-wrap quote body
+    ctx.fillStyle = settings.fontColorOverride || bookTheme.fg
+    ctx.font = '38px Georgia, serif'
+    const words = quoteText.split(/\s+/)
+    const lines: string[] = []
+    let line = ''
+    for (const word of words) {
+      const test = line ? `${line} ${word}` : word
+      if (ctx.measureText(test).width > w - 210) {
+        if (line) lines.push(line)
+        line = word
+      } else {
+        line = test
+      }
+      if (lines.length >= 13) break
+    }
+    if (line && lines.length < 14) lines.push(line)
+    if (lines.length === 14) lines[13] = `${lines[13].slice(0, -3)}…`
+
+    let y = 260
+    for (const l of lines) {
+      ctx.fillText(l, 105, y)
+      y += 54
+    }
+
+    // Book footer attribution
+    ctx.fillStyle = bookTheme.accent
+    ctx.fillRect(105, h - 190, 80, 4)
+    ctx.fillStyle = settings.fontColorOverride || bookTheme.fg
+    ctx.font = 'bold 28px Inter, sans-serif'
+    ctx.fillText(book.title.slice(0, 52), 105, h - 140)
+    ctx.globalAlpha = 0.65
+    ctx.font = '22px Inter, sans-serif'
+    ctx.fillText(book.author.slice(0, 60), 105, h - 102)
+    ctx.globalAlpha = 1
+
+    const dataUrl = canvas.toDataURL('image/png')
+    await handleCopyDataUrl(dataUrl)
+    setSelection(null)
   }
 
   const openSplitBook = async (target: BookRecord) => {
@@ -906,6 +1010,15 @@ export const ReaderWorkspace: React.FC<Props> = ({
                 >
                   <Copy size={13} />
                 </button>
+                {!selection.imageDataUrl && (
+                  <button
+                    onClick={() => handleQuoteCard(selection.text)}
+                    className="cursor-pointer rounded-lg p-1.5 hover:bg-[var(--bg-hover)]"
+                    title="Copy Styled Quote Card Image (PNG)"
+                  >
+                    <Quote size={13} />
+                  </button>
+                )}
                 <button
                   onClick={() => setShowNoteInput(!showNoteInput)}
                   className="ml-0.5 cursor-pointer rounded-lg px-2 py-1 text-xs font-medium hover:bg-[var(--bg-hover)]"
@@ -1408,6 +1521,176 @@ export const ReaderWorkspace: React.FC<Props> = ({
                     </div>
                   </section>
 
+                  {/* Font & Typography (EPUB, MOBI, AZW3, FB2, TXT, MD) */}
+                  {!isPdf && !isCbr && (
+                    <section className="space-y-3">
+                      <label className="block font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                        Font &amp; Text
+                      </label>
+
+                      <select
+                        value={settings.fontFamily}
+                        onChange={(e) => onUpdateSettings({ fontFamily: e.target.value })}
+                        className="w-full rounded-lg border px-2.5 py-2 outline-none"
+                        style={{
+                          background: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        {FONT_OPTIONS.map((f) => (
+                          <option key={f.label} value={f.value}>
+                            {f.label}
+                          </option>
+                        ))}
+                        {customFonts.map((cf) => (
+                          <option key={cf.id} value={`"${cf.family}", Georgia, serif`}>
+                            {cf.name} (Custom)
+                          </option>
+                        ))}
+                      </select>
+
+                      <div>
+                        <input
+                          ref={fontInputRef}
+                          type="file"
+                          accept=".ttf,.otf,.woff,.woff2"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0]
+                            if (f) handleUploadFont(f)
+                            e.target.value = ''
+                          }}
+                        />
+                        <button
+                          onClick={() => fontInputRef.current?.click()}
+                          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                        >
+                          <Upload size={12} /> Import Local Font (.ttf / .otf)
+                        </button>
+                      </div>
+
+                      {/* Font Size with quick A- / A+ */}
+                      <div>
+                        <div className="mb-1 flex items-center justify-between">
+                          <span>Font Size</span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => onUpdateSettings({ fontSize: Math.max(12, settings.fontSize - 1) })}
+                              className="cursor-pointer rounded border px-1.5 py-0.5 text-[11px] font-bold hover:bg-[var(--bg-hover)]"
+                              style={{ borderColor: 'var(--border-subtle)' }}
+                            >
+                              A-
+                            </button>
+                            <span className="w-8 text-center tabular-nums">{settings.fontSize}px</span>
+                            <button
+                              onClick={() => onUpdateSettings({ fontSize: Math.min(34, settings.fontSize + 1) })}
+                              className="cursor-pointer rounded border px-1.5 py-0.5 text-[11px] font-bold hover:bg-[var(--bg-hover)]"
+                              style={{ borderColor: 'var(--border-subtle)' }}
+                            >
+                              A+
+                            </button>
+                          </div>
+                        </div>
+                        <input
+                          type="range"
+                          min={12}
+                          max={34}
+                          value={settings.fontSize}
+                          onChange={(e) => onUpdateSettings({ fontSize: Number(e.target.value) })}
+                          className="w-full accent-[var(--accent)]"
+                        />
+                      </div>
+
+                      {/* Font Color Override */}
+                      <div className="flex items-center justify-between rounded-lg p-2" style={{ background: 'var(--bg-surface)' }}>
+                        <span>Font Color</span>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={settings.fontColorOverride || bookTheme.fg}
+                            onChange={(e) => onUpdateSettings({ fontColorOverride: e.target.value })}
+                            title="Pick custom text color"
+                            className="h-6 w-7 cursor-pointer rounded border-0 bg-transparent"
+                          />
+                          {settings.fontColorOverride && (
+                            <button
+                              onClick={() => onUpdateSettings({ fontColorOverride: '' })}
+                              className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] hover:bg-[var(--bg-hover)]"
+                              title="Reset to theme ink color"
+                            >
+                              <RotateCcw size={10} /> Reset
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Font Weight (Moon+ Boldness) */}
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {([
+                          { label: 'Regular', w: 400 },
+                          { label: 'Medium', w: 500 },
+                          { label: 'Bold', w: 600 },
+                        ] as const).map((opt) => (
+                          <button
+                            key={opt.w}
+                            onClick={() => onUpdateSettings({ fontWeight: opt.w })}
+                            className="cursor-pointer rounded-lg border py-1.5 text-[11px] font-medium"
+                            style={{
+                              borderColor: (settings.fontWeight || 400) === opt.w ? 'var(--accent)' : 'var(--border-subtle)',
+                              background: (settings.fontWeight || 400) === opt.w ? 'var(--accent-soft)' : 'transparent',
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div>
+                        <div className="mb-1 flex justify-between">
+                          <span>Line Height</span>
+                          <span>{settings.lineHeight.toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1.2}
+                          max={2.4}
+                          step={0.05}
+                          value={settings.lineHeight}
+                          onChange={(e) => onUpdateSettings({ lineHeight: Number(e.target.value) })}
+                          className="w-full accent-[var(--accent)]"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="mb-1 flex justify-between">
+                          <span>Paragraph Spacing</span>
+                          <span>{(settings.paragraphSpacing ?? 0.9).toFixed(1)}em</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.3}
+                          max={1.8}
+                          step={0.1}
+                          value={settings.paragraphSpacing ?? 0.9}
+                          onChange={(e) => onUpdateSettings({ paragraphSpacing: Number(e.target.value) })}
+                          className="w-full accent-[var(--accent)]"
+                        />
+                      </div>
+
+                      <label className="flex cursor-pointer items-center justify-between rounded-lg p-2" style={{ background: 'var(--bg-surface)' }}>
+                        <span>Novel First-Line Indent</span>
+                        <input
+                          type="checkbox"
+                          checked={!!settings.paragraphIndent}
+                          onChange={(e) => onUpdateSettings({ paragraphIndent: e.target.checked })}
+                          className="accent-[var(--accent)]"
+                        />
+                      </label>
+                    </section>
+                  )}
+
                   {/* Eye Comfort & Focus */}
                   <section className="space-y-3">
                     <label className="block font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
@@ -1509,7 +1792,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
                   </section>
 
                   <div className="rounded-lg p-2.5 text-[11px]" style={{ background: 'var(--bg-surface)', color: 'var(--text-muted)' }}>
-                    <strong>Shortcuts:</strong> Esc back / close · Alt+← undo jump · Hover top/bottom edge for bars · ←/→ or J/K scroll · W fill width · F fullscreen · T cycle theme · B bookmark · Space auto-scroll
+                    <strong>Shortcuts:</strong> Esc back / close · Alt+← undo jump · +/- font size · N Study Studio · A PDF area snap · W fill width · F fullscreen · T cycle theme · B bookmark · Space auto-scroll
                   </div>
                 </div>
               )}
@@ -1552,6 +1835,9 @@ export const ReaderWorkspace: React.FC<Props> = ({
         </div>
         <span className="shrink-0 font-semibold tabular-nums opacity-85">
           {Math.round(progress * 100)}%
+          {progress < 0.99 && book.fileSize > 1024 && !isPdf && !isCbr
+            ? ` · ~${Math.max(1, Math.round(((book.fileSize * 0.14) / 220) * (1 - progress)))}m left`
+            : ''}
         </span>
       </footer>
     </div>

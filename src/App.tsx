@@ -536,6 +536,7 @@ export function App() {
         settings={readerSettings}
         bookmarks={activeBookmarks}
         highlights={activeHighlights}
+        customFonts={customFonts}
         onBack={() => {
           flushProgress()
           setActiveBook(null)
@@ -561,6 +562,10 @@ export function App() {
           await db.deleteHighlight(id)
           setActiveHighlights((p) => p.filter((x) => x.id !== id))
           setTotalHighlights((n) => Math.max(0, n - 1))
+        }}
+        onAddCustomFont={async (font) => {
+          await db.saveFont(font)
+          setCustomFonts((p) => [...p, font])
         }}
         onLoadBookBuffer={loadBookBuffer}
       />

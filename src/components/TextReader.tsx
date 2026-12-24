@@ -59,7 +59,7 @@ export const TextReader: React.FC<Props> = ({ book, buffer, settings, onRelocate
       className="h-full w-full overflow-y-auto"
       style={{
         background: theme.bg,
-        color: theme.fg,
+        color: settings.fontColorOverride || theme.fg,
       }}
     >
       <article
@@ -70,6 +70,7 @@ export const TextReader: React.FC<Props> = ({ book, buffer, settings, onRelocate
           paddingRight: `${settings.marginX}px`,
           fontFamily: settings.fontFamily,
           fontSize: `${settings.fontSize}px`,
+          fontWeight: settings.fontWeight || 400,
           lineHeight: settings.lineHeight,
           letterSpacing: `${settings.letterSpacing}em`,
           textAlign: settings.textAlign,
@@ -77,7 +78,7 @@ export const TextReader: React.FC<Props> = ({ book, buffer, settings, onRelocate
           columnGap: '48px',
         }}
       >
-        <h1 className="mb-8 text-3xl font-bold tracking-tight" style={{ color: theme.fg }}>
+        <h1 className="mb-8 text-3xl font-bold tracking-tight" style={{ color: settings.fontColorOverride || theme.fg }}>
           {book.title}
         </h1>
         {paragraphs.map((p, idx) => {
@@ -96,7 +97,14 @@ export const TextReader: React.FC<Props> = ({ book, buffer, settings, onRelocate
             }
           }
           return (
-            <p key={idx} className="mb-5 whitespace-pre-wrap">
+            <p
+              key={idx}
+              className="whitespace-pre-wrap"
+              style={{
+                marginBottom: `${settings.paragraphSpacing ?? 0.9}em`,
+                textIndent: settings.paragraphIndent ? '1.6em' : undefined,
+              }}
+            >
               {p}
             </p>
           )

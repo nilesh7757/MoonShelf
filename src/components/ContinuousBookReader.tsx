@@ -111,6 +111,7 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
         doc.head?.appendChild(style)
       }
       const s = settingsRef.current
+      const effectiveFg = s.fontColorOverride || themeFg
       style.textContent = `
         html {
           color-scheme: ${themeIsDark ? 'dark' : 'light'} !important;
@@ -118,9 +119,10 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
         }
         html, body {
           background: ${themeBg} !important;
-          color: ${themeFg} !important;
+          color: ${effectiveFg} !important;
           font-family: ${s.fontFamily} !important;
           font-size: ${s.fontSize}px !important;
+          font-weight: ${s.fontWeight || 400} !important;
           line-height: ${s.lineHeight} !important;
           letter-spacing: ${s.letterSpacing}em !important;
           text-align: ${s.textAlign} !important;
@@ -145,12 +147,13 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
           color: ${themeAccent} !important;
         }
         p, li, div, span, blockquote, td, th, dd, dt {
-          color: ${themeFg} !important;
+          color: ${effectiveFg} !important;
           font-family: inherit !important;
+          font-weight: inherit !important;
           line-height: inherit !important;
         }
         h1, h2, h3, h4, h5, h6 {
-          color: ${themeFg} !important;
+          color: ${effectiveFg} !important;
           font-family: inherit !important;
           line-height: 1.3 !important;
           margin-top: 1.4em !important;
@@ -159,7 +162,8 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
         }
         p {
           margin-top: 0 !important;
-          margin-bottom: 0.95em !important;
+          margin-bottom: ${s.paragraphSpacing ?? 0.9}em !important;
+          text-indent: ${s.paragraphIndent ? '1.6em' : '0'} !important;
         }
         blockquote {
           border-left: 3px solid ${themeAccent} !important;
@@ -236,7 +240,11 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
       themeIsDark,
       settings.fontFamily,
       settings.fontSize,
+      settings.fontWeight,
+      settings.fontColorOverride,
       settings.lineHeight,
+      settings.paragraphSpacing,
+      settings.paragraphIndent,
       settings.letterSpacing,
       settings.textAlign,
       settings.marginX,

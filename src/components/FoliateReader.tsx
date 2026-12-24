@@ -59,6 +59,7 @@ export const FoliateReader = React.forwardRef<FoliateReaderHandle, Props>(
 
     const buildStyles = (s: ReaderSettings) => {
       const theme = resolveBookTheme(s)
+      const effectiveFg = s.fontColorOverride || theme.fg
       return `
         @namespace epub "http://www.idpf.org/2007/ops";
         html {
@@ -66,9 +67,10 @@ export const FoliateReader = React.forwardRef<FoliateReaderHandle, Props>(
         }
         body {
           background: ${theme.bg} !important;
-          color: ${theme.fg} !important;
+          color: ${effectiveFg} !important;
           font-family: ${s.fontFamily} !important;
           font-size: ${s.fontSize}px !important;
+          font-weight: ${s.fontWeight || 400} !important;
           line-height: ${s.lineHeight} !important;
           letter-spacing: ${s.letterSpacing}em !important;
           text-align: ${s.textAlign} !important;
@@ -77,9 +79,14 @@ export const FoliateReader = React.forwardRef<FoliateReaderHandle, Props>(
           box-sizing: border-box !important;
         }
         p, li, div, span, blockquote {
-          color: ${theme.fg} !important;
+          color: ${effectiveFg} !important;
           font-family: inherit;
+          font-weight: inherit;
           line-height: inherit;
+        }
+        p {
+          margin-bottom: ${s.paragraphSpacing ?? 0.9}em !important;
+          text-indent: ${s.paragraphIndent ? '1.6em' : '0'} !important;
         }
         a {
           color: ${theme.accent} !important;

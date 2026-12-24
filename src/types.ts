@@ -119,7 +119,11 @@ export interface ReaderSettings {
   customFg: string
   fontFamily: string
   fontSize: number
+  fontWeight: 400 | 500 | 600
+  fontColorOverride: string // empty string = use active book theme fg
   lineHeight: number
+  paragraphSpacing: number // em
+  paragraphIndent: boolean
   marginX: number
   marginY: number
   letterSpacing: number
