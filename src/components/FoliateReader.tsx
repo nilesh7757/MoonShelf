@@ -72,6 +72,9 @@ export const FoliateReader = React.forwardRef<FoliateReaderHandle, Props>(
           line-height: ${s.lineHeight} !important;
           letter-spacing: ${s.letterSpacing}em !important;
           text-align: ${s.textAlign} !important;
+          max-width: none !important;
+          width: 100% !important;
+          box-sizing: border-box !important;
         }
         p, li, div, span, blockquote {
           color: ${theme.fg} !important;
@@ -94,7 +97,7 @@ export const FoliateReader = React.forwardRef<FoliateReaderHandle, Props>(
       r.setAttribute('flow', s.flow)
       r.setAttribute('gap', '6%')
       r.setAttribute('margin', `${s.marginY}px`)
-      r.setAttribute('max-inline-size', s.columns === 2 ? '680px' : '900px')
+      r.setAttribute('max-inline-size', s.fullWidth ? '10000px' : s.columns === 2 ? '680px' : '900px')
       r.setAttribute('max-column-count', String(s.columns))
       r.setStyles?.(buildStyles(s))
       const theme = resolveBookTheme(s)

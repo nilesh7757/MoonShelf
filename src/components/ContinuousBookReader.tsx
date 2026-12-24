@@ -126,6 +126,9 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
           text-align: ${s.textAlign} !important;
           margin: 0 !important;
           padding: 0 0 18px 0 !important;
+          max-width: none !important;
+          width: 100% !important;
+          box-sizing: border-box !important;
           overflow: hidden !important;
           word-wrap: break-word !important;
           text-rendering: optimizeLegibility;
