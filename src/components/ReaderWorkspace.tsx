@@ -495,34 +495,57 @@ export const ReaderWorkspace: React.FC<Props> = ({
     }
   }
 
+  const activeTocRef = useRef<HTMLButtonElement | null>(null)
+
+  // Auto-scroll TOC sidebar straight to the active chapter when opened
+  useEffect(() => {
+    if (panel === 'toc' && activeTocRef.current) {
+      requestAnimationFrame(() => {
+        activeTocRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      })
+    }
+  }, [panel])
+
   const renderTocItems = (items: TocItem[], depth = 0) =>
-    items.map((item, i) => (
-      <div key={`${item.href}_${i}`}>
-        <button
-          onClick={() => {
-            if (!item.href) return
-            pushJumpSpot()
-            if (isPdf && item.href.startsWith('pdfpage:')) {
-              const parts = item.href.slice(8).split(':')
-              const p = parseInt(parts[0], 10)
-              const yRatio = parts[1] ? parseFloat(parts[1]) : 0
-              if (!Number.isNaN(p)) pdfRef.current?.goToPage(p, Number.isNaN(yRatio) ? 0 : yRatio)
-            } else {
-              getActiveRef()?.goTo(item.href)
-            }
-            setPanel('none')
-          }}
-          className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm transition hover:bg-[var(--bg-hover)]"
-          style={{
-            paddingLeft: `${12 + depth * 16}px`,
-            color: chapter === item.label ? 'var(--accent)' : 'var(--text-primary)',
-          }}
-        >
-          <span className="line-clamp-2">{item.label}</span>
-        </button>
-        {item.subitems?.length ? renderTocItems(item.subitems, depth + 1) : null}
-      </div>
-    ))
+    items.map((item, i) => {
+      const isCurrent = Boolean(chapter && item.label.trim() === chapter.trim())
+      return (
+        <div key={`${item.href}_${i}`}>
+          <button
+            ref={isCurrent ? activeTocRef : undefined}
+            onClick={() => {
+              if (!item.href) return
+              pushJumpSpot()
+              if (isPdf && item.href.startsWith('pdfpage:')) {
+                const parts = item.href.slice(8).split(':')
+                const p = parseInt(parts[0], 10)
+                const yRatio = parts[1] ? parseFloat(parts[1]) : 0
+                if (!Number.isNaN(p)) pdfRef.current?.goToPage(p, Number.isNaN(yRatio) ? 0 : yRatio)
+              } else {
+                getActiveRef()?.goTo(item.href)
+              }
+              setPanel('none')
+            }}
+            className="flex w-full cursor-pointer items-center gap-2 rounded-lg border-l-2 px-3 py-2 text-left text-sm transition hover:bg-[var(--bg-hover)]"
+            style={{
+              paddingLeft: `${12 + depth * 14}px`,
+              borderLeftColor: isCurrent ? 'var(--accent)' : 'transparent',
+              background: isCurrent ? 'var(--accent-soft)' : 'transparent',
+              color: isCurrent ? 'var(--accent)' : 'var(--text-primary)',
+              fontWeight: isCurrent ? 600 : 400,
+            }}
+          >
+            <span className="line-clamp-2 flex-1">{item.label}</span>
+            {isCurrent && (
+              <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider" style={{ background: 'var(--accent)', color: '#fff' }}>
+                Now
+              </span>
+            )}
+          </button>
+          {item.subitems?.length ? renderTocItems(item.subitems, depth + 1) : null}
+        </div>
+      )
+    })
 
   return (
     <div
@@ -824,11 +847,13 @@ export const ReaderWorkspace: React.FC<Props> = ({
                 setProgress(p.progress)
                 setCurrentPage(p.currentPage)
                 setTotalPages(p.totalPages)
+                if (p.chapter) setChapter(p.chapter)
                 onUpdateBookProgress({
                   locator: p.locator,
                   progress: p.progress,
                   currentPage: p.currentPage,
                   totalPages: p.totalPages,
+                  currentChapter: p.chapter,
                   status: p.progress >= 0.99 ? 'finished' : 'reading',
                 })
               }}

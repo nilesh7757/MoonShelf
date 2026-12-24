@@ -27,7 +27,7 @@ interface Props {
   settings: ReaderSettings
   highlights: HighlightRecord[]
   areaSelectMode?: boolean
-  onRelocate: (payload: { locator: string; progress: number; currentPage: number; totalPages: number }) => void
+  onRelocate: (payload: { locator: string; progress: number; currentPage: number; totalPages: number; chapter?: string }) => void
   onSelection: (sel: { text: string; locator: string; rect: DOMRect; type?: 'text' | 'area'; imageDataUrl?: string }) => void
   onTocLoaded?: (toc: TocItem[]) => void
   onLinkContextMenu?: (menu: { href: string; isExternal: boolean; x: number; y: number; dest?: string | unknown[] }) => void
@@ -475,6 +475,7 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
     const restoredRef = useRef(false)
     const [fitZoom, setFitZoom] = useState(settings.pdfZoom)
     const [baseSize, setBaseSize] = useState({ w: 595, h: 842 })
+    const tocPagesRef = useRef<{ label: string; page: number }[]>([])
     const anchorRef = useRef<{ page: number; yRatio: number }>({
       page: Math.max(1, Number(book.locator) || 1),
       yRatio: 0,
@@ -706,7 +707,22 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
                   return out
                 }
                 const tocTree = await convert(outline)
-                if (active) onTocLoaded(tocTree)
+                if (active) {
+                  const flat: { label: string; page: number }[] = []
+                  const walk = (nodes: TocItem[]) => {
+                    for (const n of nodes) {
+                      if (n.href.startsWith('pdfpage:')) {
+                        const p = parseInt(n.href.slice(8).split(':')[0], 10)
+                        if (!Number.isNaN(p)) flat.push({ label: n.label, page: p })
+                      }
+                      if (n.subitems?.length) walk(n.subitems)
+                    }
+                  }
+                  walk(tocTree)
+                  flat.sort((a, b) => a.page - b.page)
+                  tocPagesRef.current = flat
+                  onTocLoaded(tocTree)
+                }
               })
               .catch(() => onTocLoaded([]))
           }
@@ -769,11 +785,17 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
 
         const max = Math.max(1, el.scrollHeight - el.clientHeight)
         const progress = Math.min(1, Math.max(0, el.scrollTop / max))
+        let activeChapter = ''
+        for (const item of tocPagesRef.current) {
+          if (item.page <= active) activeChapter = item.label
+          else break
+        }
         onRelocate({
           locator: String(active),
           progress,
           currentPage: active,
           totalPages,
+          chapter: activeChapter || undefined,
         })
       })
     }

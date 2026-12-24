@@ -375,6 +375,8 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
     const restoredRef = useRef(false)
     const sectionOffsetRef = useRef(0)
     const resizeLockRef = useRef<number | null>(null)
+    const pendingJumpRef = useRef<{ index: number; hash?: string } | null>(null)
+    const sectionIndexMapRef = useRef<Map<number, number>>(new Map())
 
     // Keep exact reading position anchored across window resize, fullscreen, or drawer open/close
     useEffect(() => {
@@ -433,6 +435,7 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
     }
 
     const scrollToSection = (index: number, smooth = true, hash?: string) => {
+      pendingJumpRef.current = { index, hash }
       // Ensure target section and neighbors load immediately
       setNearSet((prev) => {
         const next = new Set(prev)
@@ -443,10 +446,13 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
       })
       requestAnimationFrame(() => {
         scrollToHashInSection(index, hash, smooth)
-        if (hash) {
-          // Re-align once target iframe finishes lazy loading
-          window.setTimeout(() => scrollToHashInSection(index, hash, false), 260)
-        }
+        window.setTimeout(() => scrollToHashInSection(index, hash, false), 220)
+        window.setTimeout(() => {
+          if (pendingJumpRef.current?.index === index) {
+            scrollToHashInSection(index, hash, false)
+            pendingJumpRef.current = null
+          }
+        }, 650)
       })
     }
 
@@ -494,7 +500,8 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
         }
         if (resolved && typeof resolved.index === 'number' && resolved.index >= 0) {
           onBeforeNavigate?.()
-          scrollToSection(resolved.index, true, hash)
+          const mapped = sectionIndexMapRef.current.get(resolved.index) ?? resolved.index
+          scrollToSection(mapped, true, hash)
         }
       } catch {
         // ignore unresolvable href
@@ -582,8 +589,18 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
             return
           }
           foliateBookRef.current = fb
-          const linearSections = (fb.sections || []).filter((s) => s.linear !== 'no')
-          const list = linearSections.length > 0 ? linearSections : fb.sections || []
+          const allSections = fb.sections || []
+          const linearEntries = allSections
+            .map((s, origIdx) => ({ s, origIdx }))
+            .filter(({ s }) => s.linear !== 'no')
+          const usedEntries =
+            linearEntries.length > 0
+              ? linearEntries
+              : allSections.map((s, origIdx) => ({ s, origIdx }))
+          const idxMap = new Map<number, number>()
+          usedEntries.forEach((entry, renderedIdx) => idxMap.set(entry.origIdx, renderedIdx))
+          sectionIndexMapRef.current = idxMap
+          const list = usedEntries.map((e) => e.s)
           setSections(list)
 
           // Resolve initial chapter from saved locator
@@ -610,7 +627,8 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
                 try {
                   const res = await fb.resolveHref?.(item.href)
                   if (res && typeof res.index === 'number') {
-                    flat.push({ label: item.label, index: res.index })
+                    const mapped = idxMap.get(res.index) ?? res.index
+                    flat.push({ label: item.label, index: mapped })
                   }
                 } catch {
                   // ignore
@@ -832,7 +850,12 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
                 onLinkContextMenu={(href, isExternal, x, y, sectionIndex) => {
                   onLinkContextMenu?.({ href, isExternal, x, y, sectionIndex })
                 }}
-                onHeightChange={() => {}}
+                onHeightChange={() => {
+                  const pj = pendingJumpRef.current
+                  if (pj && pj.index === idx) {
+                    requestAnimationFrame(() => scrollToHashInSection(pj.index, pj.hash, false))
+                  }
+                }}
               />
             ))}
 
