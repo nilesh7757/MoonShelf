@@ -23,6 +23,7 @@ interface Props {
   onRelocate: (payload: { locator?: string; progress: number; chapter?: string }) => void
   onTocLoaded: (toc: TocItem[]) => void
   onSelection: (sel: { text: string; locator: string; rect: DOMRect }) => void
+  onLinkContextMenu?: (menu: { href: string; isExternal: boolean; x: number; y: number }) => void
 }
 
 interface FoliateViewElement extends HTMLElement {
@@ -49,7 +50,7 @@ interface FoliateViewElement extends HTMLElement {
 }
 
 export const FoliateReader = React.forwardRef<FoliateReaderHandle, Props>(
-  ({ book, buffer, settings, highlights, onRelocate, onTocLoaded, onSelection }, ref) => {
+  ({ book, buffer, settings, highlights, onRelocate, onTocLoaded, onSelection, onLinkContextMenu }, ref) => {
     const containerRef = useRef<HTMLDivElement>(null)
     const viewRef = useRef<FoliateViewElement | null>(null)
     const [loading, setLoading] = useState(true)
@@ -152,10 +153,35 @@ export const FoliateReader = React.forwardRef<FoliateReaderHandle, Props>(
             })
           })
 
+          view.addEventListener('external-link', (ev: Event) => {
+            const href = (ev as CustomEvent)?.detail?.href
+            if (typeof href === 'string' && /^(https?:|mailto:)/i.test(href)) {
+              ev.preventDefault()
+              if (window.electronAPI?.openExternal) {
+                window.electronAPI.openExternal(href)
+              } else {
+                window.open(href, '_blank', 'noopener,noreferrer')
+              }
+            }
+          })
+
           view.addEventListener('load', (ev: Event) => {
             const detail = (ev as CustomEvent).detail
             const doc: Document | undefined = detail?.doc
             if (!doc) return
+            doc.addEventListener('contextmenu', (e) => {
+              const anchor = (e.target as HTMLElement | null)?.closest?.('a')
+              const href = anchor?.getAttribute('href')
+              if (!href || !onLinkContextMenu) return
+              e.preventDefault()
+              const box = container.getBoundingClientRect()
+              onLinkContextMenu({
+                href,
+                isExternal: /^(https?:|mailto:)/i.test(href),
+                x: box.left + e.clientX,
+                y: box.top + e.clientY,
+              })
+            })
             doc.addEventListener('mouseup', () => {
               const sel = doc.getSelection()
               const text = sel?.toString().trim()

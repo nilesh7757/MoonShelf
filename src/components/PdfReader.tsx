@@ -30,6 +30,7 @@ interface Props {
   onRelocate: (payload: { locator: string; progress: number; currentPage: number; totalPages: number }) => void
   onSelection: (sel: { text: string; locator: string; rect: DOMRect; type?: 'text' | 'area'; imageDataUrl?: string }) => void
   onTocLoaded?: (toc: TocItem[]) => void
+  onLinkContextMenu?: (menu: { href: string; isExternal: boolean; x: number; y: number; dest?: string | unknown[] }) => void
 }
 
 function parsePdfLocator(locator: string): { page: number; rects: PdfHighlightRect[] } | null {
@@ -73,10 +74,11 @@ interface PdfPageCanvasProps {
   onMountRef: (pageNum: number, el: HTMLDivElement | null) => void
   onSelection: (sel: { text: string; locator: string; rect: DOMRect; type?: 'text' | 'area'; imageDataUrl?: string }) => void
   onNavigateDest: (dest: string | unknown[]) => void
+  onLinkContextMenu?: (menu: { href: string; isExternal: boolean; x: number; y: number; dest?: string | unknown[] }) => void
 }
 
 const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
-  ({ doc, pageNum, zoom, baseSize, filter, isDarkFilter, isNear, fullWidth, areaSelectMode, pageHighlights, onMountRef, onSelection, onNavigateDest }) => {
+  ({ doc, pageNum, zoom, baseSize, filter, isDarkFilter, isNear, fullWidth, areaSelectMode, pageHighlights, onMountRef, onSelection, onNavigateDest, onLinkContextMenu }) => {
     const wrapperRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const textLayerRef = useRef<HTMLDivElement>(null)
@@ -430,6 +432,19 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
                     onNavigateDest(lnk.dest)
                   }
                 }}
+                onContextMenu={(e) => {
+                  if (!onLinkContextMenu) return
+                  e.preventDefault()
+                  e.stopPropagation()
+                  const isExt = !!(lnk.url && /^(https?:|mailto:)/i.test(lnk.url))
+                  onLinkContextMenu({
+                    href: lnk.url || `#page=${pageNum}`,
+                    isExternal: isExt,
+                    x: e.clientX,
+                    y: e.clientY,
+                    dest: lnk.dest,
+                  })
+                }}
               />
             ))}
           </div>
@@ -448,7 +463,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
 PdfPageCanvas.displayName = 'PdfPageCanvas'
 
 export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
-  ({ book, buffer, settings, highlights, areaSelectMode = false, onRelocate, onSelection, onTocLoaded }, ref) => {
+  ({ book, buffer, settings, highlights, areaSelectMode = false, onRelocate, onSelection, onTocLoaded, onLinkContextMenu }, ref) => {
     const [doc, setDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null)
     const [pageNum, setPageNum] = useState<number>(Math.max(1, Number(book.locator) || 1))
     const [totalPages, setTotalPages] = useState<number>(book.totalPages || 0)
@@ -886,6 +901,7 @@ export const PdfReader = React.forwardRef<PdfReaderHandle, Props>(
                 onMountRef={mountRef}
                 onSelection={onSelection}
                 onNavigateDest={handleNavigateDest}
+                onLinkContextMenu={onLinkContextMenu}
               />
             ))}
           </div>

@@ -3,16 +3,19 @@ import {
   ArrowLeft,
   Bookmark,
   BookmarkCheck,
+  Check,
   ChevronLeft,
   ChevronRight,
   Columns2,
   Copy,
   Crop,
   Download,
+  ExternalLink,
   Highlighter,
   List,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   PenTool,
   Play,
   Pause,
@@ -116,6 +119,15 @@ export const ReaderWorkspace: React.FC<Props> = ({
   } | null>(null)
   const [areaSelectMode, setAreaSelectMode] = useState(false)
   const [studyStudioOpen, setStudyStudioOpen] = useState(false)
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const [copiedSel, setCopiedSel] = useState(false)
+  const [linkMenu, setLinkMenu] = useState<{
+    href: string
+    isExternal: boolean
+    x: number
+    y: number
+    sectionIndex?: number
+  } | null>(null)
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null)
   const [noteDraft, setNoteDraft] = useState('')
   const [showNoteInput, setShowNoteInput] = useState(false)
@@ -203,7 +215,9 @@ export const ReaderWorkspace: React.FC<Props> = ({
           handleJumpBack()
         }
       } else if (e.key === 'Escape') {
-        if (lightboxImage) setLightboxImage(null)
+        if (linkMenu) setLinkMenu(null)
+        else if (moreMenuOpen) setMoreMenuOpen(false)
+        else if (lightboxImage) setLightboxImage(null)
         else if (selection) setSelection(null)
         else if (areaSelectMode) setAreaSelectMode(false)
         else if (studyStudioOpen) setStudyStudioOpen(false)
@@ -288,6 +302,11 @@ export const ReaderWorkspace: React.FC<Props> = ({
     setSelection(null)
     setNoteDraft('')
     setShowNoteInput(false)
+  }
+
+  const triggerCopyFeedback = () => {
+    setCopiedSel(true)
+    window.setTimeout(() => setCopiedSel(false), 1600)
   }
 
   const handleCopyDataUrl = async (dataUrl: string) => {
@@ -434,7 +453,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
 
     const dataUrl = canvas.toDataURL('image/png')
     await handleCopyDataUrl(dataUrl)
-    setSelection(null)
+    triggerCopyFeedback()
   }
 
   const openSplitBook = async (target: BookRecord) => {
@@ -518,6 +537,10 @@ export const ReaderWorkspace: React.FC<Props> = ({
         setPeekTop(false)
         setPeekBottom(false)
       }}
+      onClick={() => {
+        if (linkMenu) setLinkMenu(null)
+        if (moreMenuOpen) setMoreMenuOpen(false)
+      }}
     >
       {/* Invisible edge hover sensors so bars ALWAYS reveal over both panes and iframes */}
       <div
@@ -529,26 +552,27 @@ export const ReaderWorkspace: React.FC<Props> = ({
         onMouseEnter={() => setPeekBottom(true)}
       />
 
-      {/* Top Reader Toolbar (permanently auto-hides — hover top edge to reveal) */}
+      {/* Top Reader Toolbar (clean, balanced, auto-hides — hover top edge to reveal) */}
       <header
         onMouseEnter={() => setPeekTop(true)}
-        onMouseLeave={() => { if (panel === 'none') setPeekTop(false) }}
-        className="fixed inset-x-0 top-0 z-50 flex h-13 shrink-0 items-center justify-between border-b px-3 shadow-lg backdrop-blur-xl transition-transform duration-200"
+        onMouseLeave={() => { if (panel === 'none' && !moreMenuOpen) setPeekTop(false) }}
+        className="fixed inset-x-0 top-0 z-50 flex h-13 shrink-0 items-center justify-between gap-4 border-b px-4 shadow-lg backdrop-blur-xl transition-transform duration-200"
         style={{
           background: 'var(--bg-sidebar)',
           borderColor: 'var(--border-subtle)',
-          transform: peekTop || panel !== 'none' ? 'translateY(0)' : 'translateY(-100%)',
+          transform: peekTop || panel !== 'none' || moreMenuOpen ? 'translateY(0)' : 'translateY(-100%)',
         }}
       >
-        <div className="flex min-w-0 items-center gap-2">
+        {/* Left: Back + Title */}
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <button
             onClick={onBack}
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition hover:bg-[var(--bg-hover)]"
+            className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition hover:bg-[var(--bg-hover)]"
           >
             <ArrowLeft size={16} />
             <span className="hidden sm:inline">Shelf</span>
           </button>
-          <div className="mx-1 h-5 w-px" style={{ background: 'var(--border-subtle)' }} />
+          <div className="h-5 w-px shrink-0" style={{ background: 'var(--border-subtle)' }} />
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold">{book.title}</div>
             <div className="truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -563,76 +587,66 @@ export const ReaderWorkspace: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
-          {!isPdf && !isTxt && (
-            <div
-              className="mr-1 hidden items-center rounded-lg p-0.5 text-[11px] font-medium sm:flex"
-              style={{ background: 'var(--bg-elevated)' }}
-            >
-              <button
-                onClick={() => onUpdateSettings({ flow: 'scrolled' })}
-                className="cursor-pointer rounded-md px-2.5 py-1 transition"
-                style={{
-                  background: settings.flow === 'scrolled' ? 'var(--accent)' : 'transparent',
-                  color: settings.flow === 'scrolled' ? '#fff' : 'var(--text-secondary)',
-                }}
-                title="Continuous Whole-Book Scroll"
-              >
-                Scroll
-              </button>
-              <button
-                onClick={() => onUpdateSettings({ flow: 'paginated' })}
-                className="cursor-pointer rounded-md px-2.5 py-1 transition"
-                style={{
-                  background: settings.flow === 'paginated' ? 'var(--accent)' : 'transparent',
-                  color: settings.flow === 'paginated' ? '#fff' : 'var(--text-secondary)',
-                }}
-                title="Paginated Book Mode"
-              >
-                Page
-              </button>
-            </div>
-          )}
-
-          {isPdf && (
-            <div className="mr-1 hidden items-center gap-0.5 rounded-lg p-0.5 md:flex" style={{ background: 'var(--bg-elevated)' }}>
-              <button
-                onClick={() => onUpdateSettings({ fullWidth: false, pdfZoom: Math.max(0.6, +(settings.pdfZoom - 0.15).toFixed(2)) })}
-                className="cursor-pointer rounded p-1.5 hover:bg-[var(--bg-hover)]"
-                title="Zoom Out"
-              >
-                <ZoomOut size={15} />
-              </button>
-              <button
-                onClick={() => onUpdateSettings({ fullWidth: !settings.fullWidth })}
-                className="cursor-pointer rounded px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
-                style={{ color: settings.fullWidth ? 'var(--accent)' : undefined }}
-                title="Toggle Fit Width (W)"
-              >
-                {settings.fullWidth ? 'Fit' : `${Math.round(settings.pdfZoom * 100)}%`}
-              </button>
-              <button
-                onClick={() => onUpdateSettings({ fullWidth: false, pdfZoom: Math.min(5.0, +(settings.pdfZoom + 0.2).toFixed(2)) })}
-                className="cursor-pointer rounded p-1.5 hover:bg-[var(--bg-hover)]"
-                title="Zoom In"
-              >
-                <ZoomIn size={15} />
-              </button>
-            </div>
-          )}
-
-          {isPdf && (
+        {/* Center: Clean Format Mode / Zoom Segmented Pill */}
+        {!isPdf && !isTxt && !isCbr && (
+          <div
+            className="hidden shrink-0 items-center rounded-xl p-0.5 text-[11px] font-medium sm:flex"
+            style={{ background: 'var(--bg-elevated)' }}
+          >
             <button
-              onClick={() => setAreaSelectMode((prev) => !prev)}
-              className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
-                areaSelectMode ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''
-              }`}
-              title="Area Snapshot Highlight — drag a box around diagrams or tables (A)"
+              onClick={() => onUpdateSettings({ flow: 'scrolled' })}
+              className="cursor-pointer rounded-lg px-3 py-1 transition"
+              style={{
+                background: settings.flow === 'scrolled' ? 'var(--accent)' : 'transparent',
+                color: settings.flow === 'scrolled' ? '#fff' : 'var(--text-secondary)',
+              }}
+              title="Continuous Whole-Book Scroll"
             >
-              <Crop size={17} />
+              Scroll
             </button>
-          )}
+            <button
+              onClick={() => onUpdateSettings({ flow: 'paginated' })}
+              className="cursor-pointer rounded-lg px-3 py-1 transition"
+              style={{
+                background: settings.flow === 'paginated' ? 'var(--accent)' : 'transparent',
+                color: settings.flow === 'paginated' ? '#fff' : 'var(--text-secondary)',
+              }}
+              title="Paginated Book Mode"
+            >
+              Page
+            </button>
+          </div>
+        )}
 
+        {isPdf && (
+          <div className="hidden shrink-0 items-center gap-0.5 rounded-xl p-0.5 md:flex" style={{ background: 'var(--bg-elevated)' }}>
+            <button
+              onClick={() => onUpdateSettings({ fullWidth: false, pdfZoom: Math.max(0.6, +(settings.pdfZoom - 0.15).toFixed(2)) })}
+              className="cursor-pointer rounded-lg p-1.5 hover:bg-[var(--bg-hover)]"
+              title="Zoom Out"
+            >
+              <ZoomOut size={15} />
+            </button>
+            <button
+              onClick={() => onUpdateSettings({ fullWidth: !settings.fullWidth })}
+              className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+              style={{ color: settings.fullWidth ? 'var(--accent)' : undefined }}
+              title="Toggle Fit Width (W)"
+            >
+              {settings.fullWidth ? 'Fit' : `${Math.round(settings.pdfZoom * 100)}%`}
+            </button>
+            <button
+              onClick={() => onUpdateSettings({ fullWidth: false, pdfZoom: Math.min(5.0, +(settings.pdfZoom + 0.2).toFixed(2)) })}
+              className="cursor-pointer rounded-lg p-1.5 hover:bg-[var(--bg-hover)]"
+              title="Zoom In"
+            >
+              <ZoomIn size={15} />
+            </button>
+          </div>
+        )}
+
+        {/* Right: Primary Actions + Clean More (⋯) Menu */}
+        <div className="relative flex flex-1 items-center justify-end gap-1">
           <button
             onClick={() => setPanel(panel === 'search' ? 'none' : 'search')}
             className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
@@ -641,20 +655,6 @@ export const ReaderWorkspace: React.FC<Props> = ({
             title="Search in Book (Ctrl+F)"
           >
             <Search size={17} />
-          </button>
-
-          <button
-            onClick={() =>
-              onUpdateSettings({
-                autoScrollSpeed: settings.autoScrollSpeed > 0 ? 0 : 1.5,
-              })
-            }
-            className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
-              settings.autoScrollSpeed > 0 ? 'text-[var(--accent)]' : ''
-            }`}
-            title="Auto-Scroll (Space)"
-          >
-            {settings.autoScrollSpeed > 0 ? <Pause size={17} /> : <Play size={17} />}
           </button>
 
           {!isTxt && !isCbr && (
@@ -703,35 +703,102 @@ export const ReaderWorkspace: React.FC<Props> = ({
             className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
               panel === 'settings' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''
             }`}
-            title="Book Theme & Reading Controls (T to cycle theme)"
+            title="Themes, Fonts & Reading Controls (T)"
           >
             <SlidersHorizontal size={17} />
           </button>
 
-          <button
-            onClick={() => {
-              if (splitBook) {
-                setSplitBook(null)
-                setSplitBuffer(null)
-              } else {
-                setSplitPickerOpen(true)
-              }
-            }}
-            className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
-              splitBook ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''
-            }`}
-            title={splitBook ? 'Close Split-Screen Pane' : 'Split-Screen Parallel Read'}
-          >
-            <Columns2 size={17} />
-          </button>
+          <div className="relative">
+            <button
+              onClick={(e) => {
+                e.stopPropagation()
+                setMoreMenuOpen((prev) => !prev)
+              }}
+              className={`cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)] ${
+                moreMenuOpen || areaSelectMode || splitBook || settings.autoScrollSpeed > 0
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : ''
+              }`}
+              title="More Tools"
+            >
+              <MoreHorizontal size={17} />
+            </button>
 
-          <button
-            onClick={handleFullscreen}
-            className="cursor-pointer rounded-lg p-2 transition hover:bg-[var(--bg-hover)]"
-            title="Fullscreen (F)"
-          >
-            {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
-          </button>
+            {moreMenuOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 mt-2 w-56 rounded-xl border p-1.5 text-xs shadow-2xl backdrop-blur-xl"
+                style={{
+                  background: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                {isPdf && (
+                  <button
+                    onClick={() => {
+                      setAreaSelectMode((prev) => !prev)
+                      setMoreMenuOpen(false)
+                    }}
+                    className="flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--bg-hover)]"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Crop size={14} /> Area Snapshot
+                    </span>
+                    <span className="text-[10px] opacity-60">
+                      {areaSelectMode ? 'On · A' : 'A'}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    if (splitBook) {
+                      setSplitBook(null)
+                      setSplitBuffer(null)
+                    } else {
+                      setSplitPickerOpen(true)
+                    }
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Columns2 size={14} /> {splitBook ? 'Close Split View' : 'Split-Screen Read'}
+                  </span>
+                </button>
+
+                <button
+                  onClick={() => {
+                    onUpdateSettings({
+                      autoScrollSpeed: settings.autoScrollSpeed > 0 ? 0 : 1.5,
+                    })
+                    setMoreMenuOpen(false)
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="flex items-center gap-2">
+                    {settings.autoScrollSpeed > 0 ? <Pause size={14} /> : <Play size={14} />}
+                    {settings.autoScrollSpeed > 0 ? 'Pause Auto-Scroll' : 'Start Auto-Scroll'}
+                  </span>
+                  <span className="text-[10px] opacity-60">Space</span>
+                </button>
+
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    handleFullscreen()
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="flex items-center gap-2">
+                    {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                    {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                  </span>
+                  <span className="text-[10px] opacity-60">F</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -747,6 +814,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
               highlights={highlights}
               areaSelectMode={areaSelectMode}
               onTocLoaded={setToc}
+              onLinkContextMenu={(menu) => setLinkMenu(menu)}
               onSelection={(sel) => {
                 setSelection(sel)
                 setShowNoteInput(false)
@@ -808,6 +876,8 @@ export const ReaderWorkspace: React.FC<Props> = ({
               buffer={buffer}
               settings={settings}
               onTocLoaded={setToc}
+              onBeforeNavigate={pushJumpSpot}
+              onLinkContextMenu={(menu) => setLinkMenu(menu)}
               onSelection={(sel) => {
                 setSelection(sel)
                 setShowNoteInput(false)
@@ -832,6 +902,7 @@ export const ReaderWorkspace: React.FC<Props> = ({
               settings={settings}
               highlights={highlights}
               onTocLoaded={setToc}
+              onLinkContextMenu={(menu) => setLinkMenu(menu)}
               onSelection={(sel) => {
                 setSelection(sel)
                 setShowNoteInput(false)
@@ -1004,11 +1075,14 @@ export const ReaderWorkspace: React.FC<Props> = ({
                     } else {
                       navigator.clipboard?.writeText(selection.text).catch(() => {})
                     }
+                    triggerCopyFeedback()
                   }}
-                  className="cursor-pointer rounded-lg p-1.5 hover:bg-[var(--bg-hover)]"
+                  className="flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: copiedSel ? '#10b981' : undefined }}
                   title={selection.imageDataUrl ? 'Copy Image to Clipboard' : 'Copy Text'}
                 >
-                  <Copy size={13} />
+                  {copiedSel ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedSel && <span>Copied</span>}
                 </button>
                 {!selection.imageDataUrl && (
                   <button
@@ -1058,6 +1132,57 @@ export const ReaderWorkspace: React.FC<Props> = ({
               className="ml-1 cursor-pointer rounded bg-white/15 px-1.5 py-0.5 text-[10px] hover:bg-white/25"
             >
               Done (Esc)
+            </button>
+          </div>
+        )}
+
+        {/* Two-Finger / Right-Click Link Context Menu (Open Link or Copy Link) */}
+        {linkMenu && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-[70] w-52 rounded-xl border p-1.5 text-xs shadow-2xl backdrop-blur-xl"
+            style={{
+              left: Math.min(window.innerWidth - 220, Math.max(8, linkMenu.x)),
+              top: Math.min(window.innerHeight - 110, Math.max(8, linkMenu.y)),
+              background: 'var(--bg-elevated)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="mb-1 truncate px-2.5 py-1 text-[10px] opacity-60">
+              {linkMenu.href}
+            </div>
+            <button
+              onClick={() => {
+                const target = linkMenu
+                setLinkMenu(null)
+                if (target.isExternal) {
+                  if (window.electronAPI?.openExternal) {
+                    window.electronAPI.openExternal(target.href)
+                  } else {
+                    window.open(target.href, '_blank', 'noopener,noreferrer')
+                  }
+                } else if (isPdf && target.href.startsWith('#page=')) {
+                  const p = parseInt(target.href.slice(6), 10)
+                  if (!Number.isNaN(p)) pdfRef.current?.goToPage(p)
+                } else if (isContinuous) {
+                  continuousRef.current?.goTo(target.href, target.sectionIndex)
+                } else {
+                  getActiveRef()?.goTo(target.href)
+                }
+              }}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 font-medium hover:bg-[var(--bg-hover)]"
+            >
+              <ExternalLink size={13} />
+              {linkMenu.isExternal ? 'Open in Browser (Brave)' : 'Jump to Link'}
+            </button>
+            <button
+              onClick={() => {
+                navigator.clipboard?.writeText(linkMenu.href).catch(() => {})
+                setLinkMenu(null)
+              }}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 font-medium hover:bg-[var(--bg-hover)]"
+            >
+              <Copy size={13} /> Copy Link
             </button>
           </div>
         )}

@@ -6,7 +6,7 @@ import type { TocItem } from './FoliateReader'
 export interface ContinuousReaderHandle {
   prev: () => void
   next: () => void
-  goTo: (target: string | number) => void
+  goTo: (target: string | number, fromSectionIndex?: number) => void
   goToFraction: (fraction: number) => void
   getCurrentLocator: () => string | undefined
   search: (query: string) => Promise<SearchHit[]>
@@ -19,6 +19,8 @@ interface Props {
   onRelocate: (payload: { locator?: string; progress: number; chapter?: string }) => void
   onTocLoaded: (toc: TocItem[]) => void
   onSelection: (sel: { text: string; locator: string; rect: DOMRect }) => void
+  onBeforeNavigate?: () => void
+  onLinkContextMenu?: (menu: { href: string; isExternal: boolean; x: number; y: number; sectionIndex: number }) => void
 }
 
 interface FoliateSection {
@@ -49,7 +51,8 @@ interface ChapterBlockProps {
   themeIsDark: boolean
   onMountRef: (index: number, el: HTMLDivElement | null) => void
   onSelection: (sel: { text: string; locator: string; rect: DOMRect }) => void
-  onLinkClick: (href: string) => void
+  onLinkClick: (href: string, fromSectionIndex: number) => void
+  onLinkContextMenu?: (href: string, isExternal: boolean, clientX: number, clientY: number, fromSectionIndex: number) => void
   onHeightChange: () => void
 }
 
@@ -67,6 +70,7 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
     onMountRef,
     onSelection,
     onLinkClick,
+    onLinkContextMenu,
     onHeightChange,
   }) => {
     const wrapperRef = useRef<HTMLDivElement>(null)
@@ -282,7 +286,18 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
           return
         }
         e.preventDefault()
-        onLinkClick(href)
+        onLinkClick(href, index)
+      })
+
+      // Two-finger click / right-click on any link -> show Open Link / Copy Link menu
+      doc.addEventListener('contextmenu', (e) => {
+        const anchor = (e.target as HTMLElement | null)?.closest?.('a')
+        const href = anchor?.getAttribute('href')
+        if (!href || !onLinkContextMenu) return
+        e.preventDefault()
+        const box = iframe.getBoundingClientRect()
+        const isExt = /^(https?:|mailto:)/i.test(href)
+        onLinkContextMenu(href, isExt, box.left + e.clientX, box.top + e.clientY, index)
       })
 
       // Handle text selection for highlights & notes
@@ -346,7 +361,7 @@ const ChapterBlock: React.FC<ChapterBlockProps> = React.memo(
 ChapterBlock.displayName = 'ChapterBlock'
 
 export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Props>(
-  ({ book, buffer, settings, onRelocate, onTocLoaded, onSelection }, ref) => {
+  ({ book, buffer, settings, onRelocate, onTocLoaded, onSelection, onBeforeNavigate, onLinkContextMenu }, ref) => {
     const scrollRef = useRef<HTMLDivElement>(null)
     const sectionRefs = useRef<Map<number, HTMLDivElement>>(new Map())
     const foliateBookRef = useRef<FoliateBook | null>(null)
@@ -394,7 +409,30 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
 
     const theme = resolveBookTheme(settings)
 
-    const scrollToSection = (index: number, smooth = true) => {
+    const scrollToHashInSection = (index: number, hash?: string, smooth = true) => {
+      const container = sectionRefs.current.get(index)
+      const scroller = scrollRef.current
+      if (!container || !scroller) return
+      if (hash) {
+        const iframe = container.querySelector('iframe')
+        const doc = iframe?.contentDocument
+        if (doc) {
+          const clean = decodeURIComponent(hash.replace(/^#/, ''))
+          const targetEl =
+            doc.getElementById(clean) ||
+            doc.querySelector(`[name="${clean.replace(/"/g, '\\"')}"]`)
+          if (targetEl) {
+            const rect = targetEl.getBoundingClientRect()
+            const top = container.offsetTop + rect.top - 16
+            scroller.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' })
+            return
+          }
+        }
+      }
+      container.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
+    }
+
+    const scrollToSection = (index: number, smooth = true, hash?: string) => {
       // Ensure target section and neighbors load immediately
       setNearSet((prev) => {
         const next = new Set(prev)
@@ -404,29 +442,59 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
         return next
       })
       requestAnimationFrame(() => {
-        const el = sectionRefs.current.get(index)
-        if (el && scrollRef.current) {
-          el.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
+        scrollToHashInSection(index, hash, smooth)
+        if (hash) {
+          // Re-align once target iframe finishes lazy loading
+          window.setTimeout(() => scrollToHashInSection(index, hash, false), 260)
         }
       })
     }
 
-    const handleHref = async (target: string | number) => {
+    const resolveRelativeHref = (href: string, fromSectionIndex?: number): string => {
+      if (typeof fromSectionIndex !== 'number') return href
+      const secId = sections[fromSectionIndex]?.id
+      if (typeof secId !== 'string' || !secId) return href
+      try {
+        // Resolve relative link (e.g., ch05.xhtml#id or ../Text/ch05.xhtml) against OPF-relative section path
+        const resolved = new URL(href, `https://epub.local/${secId.replace(/^\/+/, '')}`)
+        return `${resolved.pathname.replace(/^\/+/, '')}${resolved.hash}`
+      } catch {
+        return href
+      }
+    }
+
+    const handleHref = async (target: string | number, fromSectionIndex?: number) => {
       const fb = foliateBookRef.current
       if (!fb) return
       if (typeof target === 'number') {
+        onBeforeNavigate?.()
         scrollToSection(Math.max(0, Math.min(fb.sections.length - 1, target)))
         return
       }
       if (target.startsWith('sec:')) {
+        onBeforeNavigate?.()
         const idx = parseInt(target.slice(4), 10)
         if (!Number.isNaN(idx)) scrollToSection(idx)
         return
       }
+      if (target.startsWith('#') && typeof fromSectionIndex === 'number') {
+        onBeforeNavigate?.()
+        scrollToSection(fromSectionIndex, true, target)
+        return
+      }
+
+      const candidate = resolveRelativeHref(target, fromSectionIndex)
+      const hashIdx = candidate.indexOf('#')
+      const hash = hashIdx !== -1 ? candidate.slice(hashIdx) : undefined
+
       try {
-        const resolved = await fb.resolveHref?.(target)
-        if (resolved && typeof resolved.index === 'number') {
-          scrollToSection(resolved.index)
+        let resolved = await fb.resolveHref?.(candidate)
+        if (!resolved && candidate !== target) {
+          resolved = await fb.resolveHref?.(target)
+        }
+        if (resolved && typeof resolved.index === 'number' && resolved.index >= 0) {
+          onBeforeNavigate?.()
+          scrollToSection(resolved.index, true, hash)
         }
       } catch {
         // ignore unresolvable href
@@ -442,8 +510,8 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
         const el = scrollRef.current
         if (el) el.scrollBy({ top: el.clientHeight * 0.85, behavior: 'smooth' })
       },
-      goTo: (target) => {
-        handleHref(target)
+      goTo: (target, fromSectionIndex) => {
+        handleHref(target, fromSectionIndex)
       },
       goToFraction: (fraction) => {
         const el = scrollRef.current
@@ -761,6 +829,9 @@ export const ContinuousBookReader = React.forwardRef<ContinuousReaderHandle, Pro
                 onMountRef={mountRef}
                 onSelection={onSelection}
                 onLinkClick={handleHref}
+                onLinkContextMenu={(href, isExternal, x, y, sectionIndex) => {
+                  onLinkContextMenu?.({ href, isExternal, x, y, sectionIndex })
+                }}
                 onHeightChange={() => {}}
               />
             ))}
